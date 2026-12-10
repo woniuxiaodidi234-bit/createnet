@@ -212,7 +212,7 @@ go build -o nettest-probe ./cmd/nettest-probe
 go run ./cmd/nettest hub --data ./data --dist ./dist
 ```
 
-推送 `v*` 标签，或者在 GitHub 的 Actions 页面手动运行 ci 并填写版本号（例如 `v0.1.0`）时，GitHub Actions 会自动编译并发布到 Releases，发布里还有从 GitHub 下载程序的 `line.sh`（设置 `RELEASE_REPO=owner/name` 时由 `build-release.sh` 生成）。
+公开仓库的 main 分支每次推送、测试通过后，GitHub Actions 自动把版本号加一（v0.1.1 → v0.1.2）编译并发布到 Releases；推送 `v*` 标签，或者在 Actions 页面手动运行 ci 并填写版本号（例如 `v0.2.0`）也会发布，用来跳到新的大版本号。发布里还有从 GitHub 下载程序的 `line.sh`（设置 `RELEASE_REPO=owner/name` 时由 `build-release.sh` 生成）。
 
 ## 开发
 

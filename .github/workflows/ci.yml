@@ -7,6 +7,8 @@ on:
   pull_request:
   # Publishing without pushing a tag: Actions → ci → Run workflow, with
   # the version. The run creates the tag and the release (docs/06 section 3).
+  # A public repository also publishes every push to its default branch
+  # by itself, with the next patch version.
   workflow_dispatch:
     inputs:
       version:
@@ -16,11 +18,13 @@ on:
 permissions:
   contents: read
 
-# A newer push to the same branch cancels the run it supersedes; tag and
-# manual release runs are never cancelled.
+# A newer push to the same branch cancels the run it supersedes. Release
+# runs are never cancelled: tags, manual runs and the default branch
+# (which publishes on its own in a public repository); runs of the
+# default branch wait for each other, so versions go up one at a time.
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && !startsWith(github.ref, 'refs/tags/') }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && !startsWith(github.ref, 'refs/tags/') && github.ref != format('refs/heads/{0}', github.event.repository.default_branch) }}
 
 jobs:
   test:
@@ -55,23 +59,44 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-      # A release is a v* tag, or a manual run with its version.
+      # A release is a v* tag, a manual run with its version, or a push to
+      # the default branch of a public repository (the last vX.Y.Z plus
+      # one; nothing when the commit already has a version).
       - name: release version
         id: v
         env:
           INPUT_VERSION: ${{ inputs.version }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          PRIVATE: ${{ github.event.repository.private }}
         run: |
           v=
+          auto=
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             v=$INPUT_VERSION
           elif [ "$GITHUB_REF_TYPE" = tag ]; then
             v=$GITHUB_REF_NAME
+          elif [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH" ] && [ "$PRIVATE" = false ]; then
+            git fetch --force --tags origin
+            if git tag --points-at HEAD | grep -q '^v'; then
+              echo "这个提交已经发布过: $(git tag --points-at HEAD | grep '^v' | tr '\n' ' ')"
+            else
+              last=$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1)
+              if [ -z "$last" ]; then
+                v=v0.1.0
+              else
+                n=${last#v}
+                v="v${n%.*}.$((${n##*.} + 1))"
+              fi
+              auto=1
+              echo "自动发布 $v（上一个版本 ${last:-无}）"
+            fi
           fi
           if [ -n "$v" ] && ! printf '%s\n' "$v" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$'; then
             echo "版本号应该像 v0.1.0，收到的是: $v" >&2
             exit 1
           fi
           echo "tag=$v" >>"$GITHUB_OUTPUT"
+          echo "auto=$auto" >>"$GITHUB_OUTPUT"
       - name: cross-compile
         env:
           # A release gets a line.sh that downloads from this repository
@@ -84,6 +109,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.v.outputs.tag }}
+          AUTO: ${{ steps.v.outputs.auto }}
         run: |
           url="https://github.com/$GITHUB_REPOSITORY/releases/latest/download/line.sh"
           {
@@ -100,6 +126,12 @@ jobs:
           } >"$RUNNER_TEMP/notes.md"
           # A release made by hand on the website for this tag only gets
           # the files (and these notes when it has none).
+          # An automatic version never replaces a release: two pushes raced.
+          if [ -n "$AUTO" ] && { gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; }; then
+            echo "$TAG 已经存在（另一次运行刚发布了它），这次不发布；再推送一次会发布下一个版本" >&2
+            exit 1
+          fi
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
             if [ -z "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body)" ]; then

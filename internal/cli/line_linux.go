@@ -241,11 +241,18 @@ func fmtMS(d time.Duration) string { return fmt.Sprintf("%.1f ms", float64(d.Mic
 
 func cmdLineLanding(prog string, args []string) error {
 	fset := flag.NewFlagSet("line landing", flag.ContinueOnError)
-	port := fset.Int("port", line.DefaultPort, "端口：TCP 给 VLESS+REALITY，同号 UDP 给 Hysteria2")
+	port := fset.Int("port", line.DefaultPort, "端口：TCP 给 VLESS+REALITY，同号 UDP 给 Hysteria2（第一次搭建时被占用就自动换一个）")
+	proto := fset.String("proto", "both", "协议：both 是 REALITY（TCP）+ Hysteria2（UDP），reality 只开 REALITY")
+	password := fset.String("password", "", "密码：Hysteria2 的密码，VLESS 的 UUID 也由它生成（默认随机）")
+	uuid := fset.String("uuid", "", "单独指定 VLESS 的 UUID（默认随机，或者由 --password 生成）")
+	var yes bool
+	fset.BoolVar(&yes, "y", false, "不询问，全部用参数和默认值")
+	fset.BoolVar(&yes, "yes", false, "同 -y")
+	askAgain := fset.Bool("ask", false, "已经搭好时，重新询问端口、协议和密码")
 	sni := fset.String("sni", line.DefaultSNI, "REALITY 伪装的网站域名（要支持 TLS 1.3）")
 	dest := fset.String("dest", "", "REALITY 握手转发到的 主机:端口（默认 伪装网站:443）")
 	hy2SNI := fset.String("hy2-sni", "", "Hysteria2 自签名证书上的域名（默认和 --sni 相同）")
-	tcpOnly := fset.Bool("tcp-only", false, "只开 REALITY（TCP），不开 Hysteria2；--tcp-only=false 重新打开")
+	tcpOnly := fset.Bool("tcp-only", false, "同 --proto reality；--tcp-only=false 同 --proto both")
 	addr := fset.String("addr", "", "中转和客户端连接这台落地用的地址（默认自动检测公网 IP；auto 表示重新检测）")
 	name := fset.String("name", "", "线路名称，显示在客户端里（默认主机名）")
 	tarball := fset.String("sing-box", "", "离线安装：本机上的 sing-box "+line.SingBoxVersion+" 发布压缩包")
@@ -281,6 +288,35 @@ func cmdLineLanding(prog string, args []string) error {
 	if l.Port < 1 || l.Port > 65535 {
 		return fmt.Errorf("端口 %d 无效", l.Port)
 	}
+	if set["proto"] && set["tcp-only"] {
+		return errors.New("--proto 和 --tcp-only 只用一个")
+	}
+	switch {
+	case set["proto"]:
+		switch strings.ToLower(strings.TrimSpace(*proto)) {
+		case "both", "all":
+			l.TCPOnly = false
+		case "reality", "tcp":
+			l.TCPOnly = true
+		default:
+			return fmt.Errorf("--proto %q 只能是 both（REALITY + Hysteria2）或 reality（只开 REALITY）", *proto)
+		}
+	case prev == nil || set["tcp-only"]:
+		l.TCPOnly = *tcpOnly
+	}
+	pw := ""
+	if set["password"] {
+		pw = strings.TrimSpace(*password)
+		if err := line.ValidatePassword(pw); err != nil {
+			return fmt.Errorf("--password: %v", err)
+		}
+	}
+	if set["uuid"] {
+		*uuid = strings.ToLower(strings.TrimSpace(*uuid))
+		if !line.ValidUUID(*uuid) {
+			return fmt.Errorf("--uuid %q 不是 UUID（例如 %s）", *uuid, line.PasswordUUID("example"))
+		}
+	}
 	if prev == nil || set["sni"] {
 		l.SNI = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(*sni), "."))
 		if !line.ValidHostname(l.SNI) {
@@ -307,9 +343,6 @@ func cmdLineLanding(prog string, args []string) error {
 			return fmt.Errorf("--hy2-sni %q 应为域名", *hy2SNI)
 		}
 	}
-	if prev == nil || set["tcp-only"] {
-		l.TCPOnly = *tcpOnly
-	}
 	if prev == nil || set["name"] {
 		l.Name = strings.TrimSpace(*name)
 		if l.Name == "" {
@@ -323,7 +356,58 @@ func cmdLineLanding(prog string, args []string) error {
 		l.Addr = strings.TrimSpace(*addr)
 	}
 
+	// Ports are settled before anything is downloaded. A port the running
+	// landing holds is not "taken".
+	u := landingUnit()
+	running := unitInstalled(u)
+	checkPort := func(p int, tcpOnly bool) error {
+		need := forward.Rule{Port: p, TCP: true, UDP: !tcpOnly}
+		if prev != nil && running && prev.Port == p {
+			need.TCP = false
+			need.UDP = need.UDP && prev.TCPOnly
+		}
+		if !need.TCP && !need.UDP {
+			return nil
+		}
+		return portFree(need)
+	}
 	var report []string
+	if !yes && (prev == nil || *askAgain) {
+		if p, done := openTTY(); p != nil {
+			what := landingAsk{
+				proto:       !set["proto"] && !set["tcp-only"],
+				port:        !set["port"],
+				password:    !set["password"] && !set["uuid"],
+				hasPassword: prev != nil && !*reset,
+			}
+			typed, err := askLanding(p, &l, what, checkPort)
+			done()
+			if err != nil {
+				return err
+			}
+			if typed != "" {
+				pw = typed
+			}
+			set["port"] = true // chosen by the person: never moved below
+		} else {
+			done()
+		}
+	}
+	if err := checkPort(l.Port, l.TCPOnly); err != nil {
+		free := 0
+		if prev == nil && !set["port"] {
+			free = freeLandingPort(func(p int) error { return checkPort(p, l.TCPOnly) })
+		}
+		if free == 0 {
+			if alt := freeLandingPort(func(p int) error { return checkPort(p, l.TCPOnly) }); alt != 0 {
+				return fmt.Errorf("%v；%d 端口空着，可以加 --port %d", err, alt, alt)
+			}
+			return fmt.Errorf("%v；请用 --port 换一个端口", err)
+		}
+		report = append(report, fmt.Sprintf("端口: %d 已被别的程序占用，自动改用 %d（想用别的端口请加 --port）", l.Port, free))
+		l.Port = free
+	}
+
 	if !*noCheck {
 		fmt.Printf("检查伪装网站 %s（%s）...\n", l.SNI, l.Dest)
 		info, err := line.CheckDest(ctx, l.Dest, l.SNI)
@@ -347,6 +431,13 @@ func cmdLineLanding(prog string, args []string) error {
 		if err := l.NewKeys(); err != nil {
 			return err
 		}
+	}
+	if pw != "" {
+		l.Password = pw
+		l.UUID = line.PasswordUUID(pw)
+	}
+	if set["uuid"] {
+		l.UUID = *uuid
 	}
 	if !l.TCPOnly {
 		if err := ensureCert(&l, *reset); err != nil {
@@ -389,17 +480,6 @@ func cmdLineLanding(prog string, args []string) error {
 		return err
 	}
 
-	// A port the running landing holds is not "taken".
-	u := landingUnit()
-	running := unitInstalled(u)
-	need := forward.Rule{Port: l.Port}
-	need.TCP = prev == nil || !running || prev.Port != l.Port
-	need.UDP = !l.TCPOnly && (prev == nil || !running || prev.Port != l.Port || prev.TCPOnly)
-	if need.TCP || need.UDP {
-		if err := portFree(need); err != nil {
-			return err
-		}
-	}
 	how, err := installUnit(u, service{Bin: singBoxPath, Args: []string{"run", "-c", singBoxConfigPath()}, Config: singBoxConfigPath(), Log: u.log})
 	if err != nil {
 		return err
@@ -424,10 +504,18 @@ func cmdLineLanding(prog string, args []string) error {
 		protos = "TCP: VLESS+REALITY，没有开 Hysteria2"
 	}
 	fmt.Printf("\n落地已就绪: %s\n  服务: %s\n  端口: %d（%s）\n", l.Name, how, l.Port, protos)
+	fmt.Printf("  VLESS UUID: %s\n", l.UUID)
+	if !l.TCPOnly {
+		fmt.Printf("  Hysteria2 密码: %s\n", l.Password)
+	}
 	for _, s := range report {
 		fmt.Println("  " + s)
 	}
-	fmt.Printf("  提醒: 云服务器还要在控制台的安全组（防火墙）里放行 TCP 和 UDP %d 端口\n", l.Port)
+	if l.TCPOnly {
+		fmt.Printf("  提醒: 云服务器还要在控制台的安全组（防火墙）里放行 TCP %d 端口\n", l.Port)
+	} else {
+		fmt.Printf("  提醒: 云服务器还要在控制台的安全组（防火墙）里放行 TCP 和 UDP %d 端口\n", l.Port)
+	}
 	if prev != nil && prev.Endpoint() != ep {
 		fmt.Println("\n线路参数变了：已经搭好的中转机要用下面的新线路码重新运行 relay，客户端也要重新导入配置。")
 	}
@@ -537,6 +625,9 @@ func cmdLineRelay(prog string, bin ProbeBin, args []string) error {
 	addr := fset.String("addr", "", "客户端连接这台中转用的地址（默认自动检测公网 IP；auto 表示重新检测）")
 	publicPort := fset.Int("public-port", 0, "客户端连接用的端口：NAT 机映射到外面的端口（默认同 --port）")
 	name := fset.String("name", "", "线路名称，显示在客户端里（默认「落地名称 经 本机主机名」）")
+	var yes bool
+	fset.BoolVar(&yes, "y", false, "不询问端口，用参数或随机端口")
+	fset.BoolVar(&yes, "yes", false, "同 -y")
 	pos, err := parse(fset, args, "线路码（在落地机上运行 landing 或 links 得到）")
 	if err != nil {
 		return err
@@ -590,15 +681,38 @@ func cmdLineRelay(prog string, bin ProbeBin, args []string) error {
 	if set["addr"] {
 		r.Addr = strings.TrimSpace(*addr)
 	}
+	taken := func(p int) error {
+		for i, o := range st.Relays {
+			if i != idx && o.Port == p {
+				return fmt.Errorf("本机的 %d 端口已经转发到落地 %s，请换一个端口", p, o.Landing.Name)
+			}
+		}
+		return nil
+	}
 	if r.Port == 0 {
 		if r.Port, err = pickPort(); err != nil {
 			return err
 		}
-	}
-	for i, o := range st.Relays {
-		if i != idx && o.Port == r.Port {
-			return fmt.Errorf("本机的 %d 端口已经转发到落地 %s，请用 --port 换一个端口", r.Port, o.Landing.Name)
+		if !yes {
+			if p, done := openTTY(); p != nil {
+				fmt.Fprintln(p.out, "设置中转：直接回车用方括号里的默认值（加 -y 不再询问）")
+				r.Port, err = p.askPort("本机监听的端口（TCP 和 UDP 同号；国内服务器别用 80、443，会查备案）", r.Port, func(n int) error {
+					if err := taken(n); err != nil {
+						return err
+					}
+					return portFree(forward.Rule{Port: n, TCP: true, UDP: ep.HasHY2()})
+				})
+				done()
+				if err != nil {
+					return err
+				}
+			} else {
+				done()
+			}
 		}
+	}
+	if err := taken(r.Port); err != nil {
+		return err
 	}
 	rule := r.rule()
 	if err := rule.Validate(); err != nil {

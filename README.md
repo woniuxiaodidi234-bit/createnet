@@ -32,6 +32,20 @@
 curl -fsSL https://github.com/woniuxiaodidi234-bit/createnet/releases/latest/download/line.sh | sudo sh -s -- landing
 ```
 
+在终端里运行时，脚本会依次问你**协议、端口和密码**，直接回车用默认值：
+
+- 协议：1) VLESS+REALITY（TCP）+ Hysteria2（UDP），推荐；2) 只开 VLESS+REALITY。
+- 端口：默认 443；443 已经被 nginx 等程序占用时，会建议一个空闲的端口（8443、2053……）。
+- 密码：回车随机生成；自己设的密码 8 位以上，只能用英文字母、数字和 `. _ ~ -`。它就是 Hysteria2 的密码，VLESS 的 UUID 也由它生成（和 `xray uuid -i 密码` 相同）。
+
+也可以直接写在命令里，不再询问（`-y` 表示其他的都用默认值）：
+
+```bash
+curl -fsSL https://github.com/woniuxiaodidi234-bit/createnet/releases/latest/download/line.sh | sudo sh -s -- landing --port 8443 --proto both --password 你的密码 -y
+```
+
+搭好以后想改端口、协议或密码：再运行一次 `landing --ask`（回车保留原来的），或者直接加 `--port`、`--proto reality`、`--password`；改过以后中转要用新的线路码重新运行 relay。
+
 中转机（把 `线路码` 换成落地机输出的那一串）：
 
 ```bash
@@ -133,8 +147,8 @@ Windows 上在管理员 PowerShell 里运行 `& "$env:ProgramFiles\nettest\nette
 
 在**探针**页展开「搭建线路」复制命令，或者用上面从 GitHub 下载的命令（详细说明见 [docs/07](docs/07-line.md)）：
 
-1. **落地机**（root）：`curl … /line.sh | sudo sh -s -- landing`。下载并校验 sing-box，TCP 端口跑 VLESS + REALITY（借用 www.microsoft.com 的握手做伪装，可用 `--sni` 换），同号 UDP 端口跑 Hysteria2，开启 BBR，最后输出**线路码**。
-2. **中转机**（root）：`curl … /line.sh | sudo sh -s -- relay 线路码`。开一个随机高位端口（国内云的 80/443 要备案），把 TCP 和 UDP 原样转给落地，输出 Clash Verge Rev 配置文件和分享链接。中转上没有密钥，看不到内容；不需要 iptables 和 GOST。
+1. **落地机**（root）：`curl … /line.sh | sudo sh -s -- landing`。下载并校验 sing-box，TCP 端口跑 VLESS + REALITY（借用 www.microsoft.com 的握手做伪装，可用 `--sni` 换），同号 UDP 端口跑 Hysteria2，开启 BBR，最后输出**线路码**。端口、协议和密码会询问，也可以用 `--port`、`--proto`、`--password` 给出。
+2. **中转机**（root）：`curl … /line.sh | sudo sh -s -- relay 线路码`。开一个高位端口（会询问，默认随机；国内云的 80/443 要备案），把 TCP 和 UDP 原样转给落地，输出 Clash Verge Rev 配置文件和分享链接。中转上没有密钥，看不到内容；不需要 iptables 和 GOST。
 3. **电脑**：Clash Verge Rev（Windows、macOS 通用）→「订阅」→「新建」→ 类型选 Local，选中转生成的 `clash-端口.yaml`；在「设置」里打开「虚拟网卡模式」。游戏进程走 Hysteria2（UDP，丢包时没有队头阻塞），推流软件走 REALITY（TCP，运营商限速 UDP 时更稳），国内网站直连。在配置的 rules 里加一行 `PROCESS-NAME,进程名,游戏` 就能加上自己玩的游戏。
 
 以后在服务器上用 `nettest-probe line links` 再看配置和链接，`line status` 看状态，`line uninstall` 卸载。想让探针实测经过这条线路的全程，在中转上再加一条指向落地探针回显端口的转发（见 docs/07 第 3.4 节）。

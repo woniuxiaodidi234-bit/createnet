@@ -81,24 +81,39 @@ curl -fsSL -k --pinnedpubkey 'sha256//…' 'https://汇总端:9480/line.sh' | su
 | 参数 | 默认 | 说明 |
 |---|---|---|
 | `--port` | 443 | TCP 给 REALITY，同号的 UDP 给 Hysteria2 |
+| `--proto` | both | `both`：REALITY（TCP）+ Hysteria2（UDP）；`reality`：只开 REALITY |
+| `--password` | 随机 | 密码：就是 Hysteria2 的密码，VLESS 的 UUID 也由它生成（见下文）。8–128 位，只能用英文字母、数字和 `. _ ~ -`（分享链接和 YAML 里不用转义） |
+| `--uuid` | 随机，或由 `--password` 生成 | 单独指定 VLESS 的 UUID（小写） |
+| `-y`、`--yes` | — | 不询问，全部用参数和默认值 |
+| `--ask` | — | 已经搭好时，重新询问端口、协议和密码（直接回车保留原来的） |
 | `--sni` | www.microsoft.com | REALITY 伪装的网站，必须支持 TLS 1.3 |
 | `--dest` | `<sni>:443` | REALITY 握手转发到的地址 |
 | `--hy2-sni` | 同 `--sni` | Hysteria2 自签名证书上的域名，也是 masquerade 反向代理的网站 |
-| `--tcp-only` | 关 | 只开 REALITY，不开 Hysteria2；`--tcp-only=false` 重新打开 |
+| `--tcp-only` | 关 | 旧写法，同 `--proto reality`；`--tcp-only=false` 同 `--proto both`。不能和 `--proto` 一起用 |
 | `--addr` | 自动检测 | 中转和客户端连接落地用的地址；`auto` 表示重新检测 |
 | `--name` | 主机名 | 线路名称，显示在客户端里 |
 | `--sing-box` | — | 离线安装：本机上的 sing-box 发布压缩包（同样校验 SHA-256） |
 | `--reset` | — | 重新生成密钥和证书，旧的线路码、链接全部作废 |
 | `--no-check` | — | 不检查伪装网站 |
 
+**询问设置**：第一次搭建（或加了 `--ask`）、有终端、没加 `-y` 时，依次询问参数里没给的协议、端口和密码，直接回车用默认值。`line.sh` 用 `curl | sh` 运行，程序的标准输入是 `/dev/null`，所以问题和回答都走 `/dev/tty`；打不开 `/dev/tty`（cron、不带 `-t` 的 ssh、CI）时不询问，等同 `-y`。输入中途结束（Ctrl-D）时停止，不做任何修改。
+
+- 协议：1) REALITY + Hysteria2（推荐）；2) 只开 REALITY。不提供"只开 Hysteria2"：REALITY 是 UDP 被限速或封锁时的退路，线路码和客户端配置都要求有它。
+- 端口：默认 443；被占用（比如机器上已经有 nginx）时说明哪个协议的端口被占用，并建议 443、8443、2053、2083、2087、2096 里第一个空闲的（这些是 CDN 常用的 HTTPS 端口，看起来仍像普通网站）。输入的端口被占用时重新询问。
+- 密码：直接回车随机生成（已经搭好时保留原来的）。
+
+**端口检查在下载 sing-box 之前**：正在运行的落地自己占着的端口不算占用（只有从"只开 REALITY"改成两种都开时，还要检查 UDP）。第一次搭建、没有用 `--port` 指定、也没有询问时，默认端口被占用就自动改用上面列表里第一个空闲的端口，并在结果里说明；明确指定的端口被占用时报错，并给出一个空闲的端口。
+
+**密码和 UUID**：`--password`（或回答的密码）就是 Hysteria2 的密码；VLESS 的 UUID 由它按 Xray 的规则生成（UUIDv5，命名空间为全 0 的 UUID，和 `xray uuid -i 密码` 结果相同），这样一个密码管两个协议。sing-box 只认 UUID，所以线路码、分享链接和 Clash 配置里写的是生成后的 UUID。改密码不换 REALITY 密钥，但线路码会变，中转要重新执行 relay。
+
 执行步骤：
 
 1. 检查伪装网站：用 `--sni` 向 `--dest` 做一次 TLS 1.3 握手，报告 ALPN 和耗时。不支持 TLS 1.3 就停下（REALITY 要求 1.3）；证书不包含这个域名时给出警告。
 2. 安装 sing-box：从 GitHub Release 下载程序里固定的版本（1.14.8），按架构选静态编译的包（amd64、arm64 用 musl 版，另有 armv7、386），校验程序里写死的 SHA-256，解出到 `/usr/local/lib/nettest/sing-box`。已经装了同一版本时跳过。
-3. 第一次执行（或 `--reset`）时生成密钥：VLESS UUID、REALITY 的 X25519 密钥对和 8 位十六进制 short id、Hysteria2 密码（32 位十六进制），以及 Hysteria2 的自签名证书（ECDSA P-256，有效期 10 年）。
+3. 第一次执行（或 `--reset`）时生成密钥：VLESS UUID、REALITY 的 X25519 密钥对和 8 位十六进制 short id、Hysteria2 密码（32 位十六进制），以及 Hysteria2 的自签名证书（ECDSA P-256，有效期 10 年）。给了密码时用它替换 Hysteria2 密码和 UUID，给了 `--uuid` 时再替换 UUID。
 4. 写 sing-box 配置，先用 `sing-box check` 检查再替换；有 IPv6 时监听 `::`，否则监听 `0.0.0.0`。出站直连，域名用系统 DNS 解析，优先 IPv4。日志级别 warn。
 5. 安装并启动服务 `nettest-landing`，然后做系统设置（第 6 节）。
-6. 输出线路码、给中转用的一行命令（知道汇总端地址时）、直连落地的分享链接和配置文件 `clash-direct.yaml`（用来和经过中转对比）。
+6. 输出 VLESS UUID 和 Hysteria2 密码（手动配置客户端时用）、线路码、给中转用的一行命令（知道汇总端地址时）、直连落地的分享链接和配置文件 `clash-direct.yaml`（用来和经过中转对比）。
 
 重复执行是安全的：只有明确给出的参数会改变已保存的设置，密钥不变，线路码也不变；地址、端口等变了时会提示"线路参数变了"，中转要用新的线路码重新执行 relay。
 
@@ -112,6 +127,9 @@ curl -fsSL -k --pinnedpubkey 'sha256//…' 'https://汇总端:9480/line.sh' | su
 | `--public-port` | 同 `--port` | NAT 机映射到外面的端口 |
 | `--addr` | 自动检测 | 客户端连接中转用的地址 |
 | `--name` | 「落地名称 经 本机主机名」 | 线路名称 |
+| `-y`、`--yes` | — | 不询问端口 |
+
+第一次给这个落地搭中转、没有用 `--port` 指定、有终端时，询问监听端口（默认是随机选出的空闲端口，直接回车即可）；端口被占用或已经给别的落地用了时重新询问。
 
 默认不用 443：国内云服务器的 80、443 端口会检查备案。一台中转可以接多个落地，每个落地一个端口；对同一个落地重复执行会沿用原来的端口。端口不能和本机其他线路冲突，也不能转回自己。
 
@@ -204,11 +222,12 @@ Windows 上的 Netch 可以按进程代理，macOS 上没有 Netch。Clash Verge
 - sing-box 只下载程序里固定的版本，SHA-256 不对就拒绝安装（文件可能被篡改或不完整）。下载走系统的 HTTP 代理设置，最长 10 分钟，最大 100 MB。
 - 汇总端的 `/line.sh` 下载 `nettest-probe` 时用汇总端的公钥指纹校验；GitHub 发布的 `line.sh` 核对脚本里写着的 SHA-256，不一致就丢弃，不会运行。脚本本身通过 HTTPS 从 GitHub 下载，信任 GitHub 的证书。
 - 客户端固定 Hysteria2 证书的指纹：指纹不对时连接被拒绝（已实测）。
+- 自己设的密码比随机密码（128 位）弱：要求至少 8 位，建议用长一些的随机字符串；任何人知道密码就能用这条线路。
 - 线路码、分享链接、配置文件都含密码，不要外传；泄露后在落地上执行 `line landing --reset` 换掉密钥，再在中转上用新的线路码执行 relay。
 
 ## 9. 测试
 
-单元测试覆盖：密钥（和 `sing-box generate reality-keypair` 的结果对照）、线路码编解码和篡改、主机名和线路名校验、证书、sing-box 安装（正确和错误的 SHA-256）、sing-box 配置、分享链接、Clash 配置、伪装网站检查（拒绝 TLS 1.2）、转发（TCP、UDP、连接数上限）、防火墙规则对账、内核参数计划、汇总端的 `/line.sh`、`/ip`、`/api/line`，以及两种启动脚本（`sh -n` 语法检查；GitHub 版用假的 `curl`、`uname`、`id` 实际运行：第一次下载并核对 SHA-256，第二次不重复下载，SHA-256 不对时丢弃文件、不运行）。
+单元测试覆盖：密钥（和 `sing-box generate reality-keypair` 的结果对照）、线路码编解码和篡改、主机名和线路名校验、证书、sing-box 安装（正确和错误的 SHA-256）、sing-box 配置、分享链接、Clash 配置、伪装网站检查（拒绝 TLS 1.2）、转发（TCP、UDP、连接数上限）、防火墙规则对账、内核参数计划、汇总端的 `/line.sh`、`/ip`、`/api/line`，密码生成 UUID（和 Xray 的 `xray uuid -i` 对照）和密码校验，询问设置（默认值、端口被占用时建议空闲端口并重新询问、只开 REALITY 时不检查 UDP、输入结束时停止），以及两种启动脚本（`sh -n` 语法检查；GitHub 版用假的 `curl`、`uname`、`id` 实际运行：第一次下载并核对 SHA-256，第二次不重复下载，SHA-256 不对时丢弃文件、不运行）。
 
 2026-12 在容器里做了全流程实测：汇总端加 `/line.sh` 装好落地（伪装目标是本地的 TLS 1.3 假网站）和中转，用 mihomo 1.19.34（Clash Verge Rev 用的内核）按生成的配置连接：
 
@@ -217,6 +236,7 @@ Windows 上的 Netch 可以按进程代理，macOS 上没有 Netch。Clash Verge
 - 停掉中转的转发后，TCP 和 UDP 都失败（证明流量确实经过中转）；证书指纹改错一位后 Hysteria2 拒绝连接。
 - 重复执行 landing、relay 时密钥和端口不变；`uninstall --port` 和完整卸载只删本工具建的东西，手动添加的转发规则保留；离线安装时错误的压缩包被拒绝。
 - 回环测试中，中转转发让 UDP 往返中位数增加 0.05–0.1 ms。
+- 询问设置（用 `script` 提供终端，另一个程序占着 443）：第一次 landing 建议并采用 8443，密码生成的 UUID 和 Xray 一致；`-y` 时自动改用 8443；`--port 443` 报错并给出 8443；`--ask` 全部回车时线路码不变；relay 对非数字、被占用的端口重新询问。
 
 注意：环境变量 `NO_PROXY` 包含 127.0.0.1 时，`curl --socks5` 对这个地址也会直连、不经过代理，测出的是假结果；要加 `--noproxy ''`。
 

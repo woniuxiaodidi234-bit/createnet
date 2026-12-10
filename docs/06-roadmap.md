@@ -82,3 +82,4 @@ GitHub Actions（`.github/workflows/ci.yml`）：每次推送和提交 PR 时运
 - 2026-12：`line landing` 会从 GitHub 下载 sing-box，这是 nettest 唯一会下载并运行的外部程序（固定版本和 SHA-256，可以用 `--sing-box` 离线安装）。探针的测量功能仍然不依赖任何外部程序（AGENTS.md 规则 2）；sing-box 不是 Go 依赖，不编进 nettest（规则 10）。
 - 2026-12：搭线路的服务器要知道自己的公网地址，所以汇总端加了公开接口 `GET /ip`（只返回请求的来源 IP，不涉及第三方）。
 - 2026-12：为了不依赖汇总端，项目公开发布到 GitHub 仓库 createnet，每个发布带一个直接从 GitHub 下载程序的 `line.sh`（docs/07 第 3 节）。公开仓库从一个快照提交开始，没有带上私有仓库的提交历史；Go 模块路径仍是 `github.com/woniuxiaodidi234-bit/nettest`，这只影响 `go install` 这种按路径安装的方式，不影响编译和发布。没有汇总端时，网卡上只有内网地址的服务器要用 `--addr` 指定公网地址，而不是去问第三方的 IP 查询服务。
+- 2026-12：`line landing` 原先只能用参数设置，端口被占用要等 sing-box 下载完才报错。现在第一次搭建时在终端里询问协议、端口和密码（走 `/dev/tty`，`-y` 关闭）；端口在下载之前检查，被占用时建议 443、8443、2053 等里空闲的一个，没有询问时自动改用。加了 `--proto`（代替 `--tcp-only`，旧参数保留）、`--password`、`--uuid`、`--ask`。用户设的密码同时生成 VLESS 的 UUID（Xray 的 UUIDv5 规则），一个密码管两个协议。没有"只开 Hysteria2"：REALITY 是 UDP 受限时的退路（docs/07 第 3.1 节）。

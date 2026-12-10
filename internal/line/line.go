@@ -10,6 +10,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -286,6 +287,31 @@ func RealityPublicKey(priv string) (string, error) {
 		return "", err
 	}
 	return base64.RawURLEncoding.EncodeToString(k.PublicKey().Bytes()), nil
+}
+
+// ValidatePassword checks a password the user chose. It is limited to
+// characters that need no escaping in share links and YAML.
+func ValidatePassword(p string) error {
+	if !passwordRe.MatchString(p) {
+		return errors.New("密码要 8–128 位，只能用英文字母、数字和 . _ ~ -")
+	}
+	return nil
+}
+
+// ValidUUID reports whether u is a lowercase UUID as VLESS uses it.
+func ValidUUID(u string) bool { return uuidRe.MatchString(u) }
+
+// PasswordUUID maps a password to the VLESS user ID the way Xray maps a
+// non-UUID id: a version 5 UUID with the all-zero namespace. One password
+// then serves both protocols.
+func PasswordUUID(p string) string {
+	h := sha1.New()
+	h.Write(make([]byte, 16)) // namespace: the nil UUID
+	h.Write([]byte(p))
+	u := h.Sum(nil)[:16]
+	u[6] = u[6]&0x0f | 0x50 // version 5
+	u[8] = u[8]&0x3f | 0x80 // RFC 4122 variant
+	return fmt.Sprintf("%x-%x-%x-%x-%x", u[0:4], u[4:6], u[6:8], u[8:10], u[10:16])
 }
 
 func randHex(n int) string {

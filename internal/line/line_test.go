@@ -208,3 +208,26 @@ func TestCertificate(t *testing.T) {
 		t.Error("CertSHA256 accepted a file without a certificate")
 	}
 }
+
+func TestPassword(t *testing.T) {
+	// Same mapping as Xray's "xray uuid -i example" (UUIDv5, nil namespace).
+	if got := PasswordUUID("example"); got != "feb54431-301b-52bb-a6dd-e1e93e81bb9e" {
+		t.Fatalf("PasswordUUID(example) = %s", got)
+	}
+	if got := PasswordUUID("my-Pass.word_1"); got != "7d5c7e2e-bfb8-5598-a201-aa5a820ef79a" || !ValidUUID(got) {
+		t.Fatalf("PasswordUUID = %s", got)
+	}
+	for _, p := range []string{"abcdefgh", "my-Pass.word_1", "a~b.c_d-e"} {
+		if err := ValidatePassword(p); err != nil {
+			t.Errorf("ValidatePassword(%q): %v", p, err)
+		}
+	}
+	for _, p := range []string{"", "short", "has space1", "中文密码中文密码", "a@b:c/d#e", strings.Repeat("a", 129)} {
+		if ValidatePassword(p) == nil {
+			t.Errorf("ValidatePassword(%q) accepted", p)
+		}
+	}
+	if ValidUUID("FEB54431-301B-52BB-A6DD-E1E93E81BB9E") || ValidUUID("x") {
+		t.Error("ValidUUID accepted a bad UUID")
+	}
+}

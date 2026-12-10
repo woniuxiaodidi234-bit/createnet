@@ -69,12 +69,12 @@ func TestClashConfig(t *testing.T) {
 		`  - name: "香港 中转-2 REALITY"`,
 		`  - name: "tcp-only REALITY"`,
 		"    flow: xtls-rprx-vision\n    servername: \"www.microsoft.com\"\n    client-fingerprint: chrome\n    reality-opts:\n      public-key: \"" + a.PublicKey + "\"\n      short-id: \"" + a.ShortID + "\"\n      support-x25519mlkem768: true\n",
-		"  - name: 游戏\n    type: select\n    proxies:\n      - \"香港 中转 Hysteria2\"\n      - \"香港 中转-2 Hysteria2\"\n      - \"香港 中转 REALITY\"\n",
-		"  - name: 直播推流\n    type: select\n    proxies:\n      - \"香港 中转 REALITY\"\n",
-		`  - "PROCESS-NAME,obs64.exe,直播推流"`,
-		`  - "PROCESS-NAME,TikTok LIVE Studio.exe,直播推流"`,
-		`  - "PROCESS-NAME,cs2.exe,游戏"`,
-		`  - "GEOIP,CN,DIRECT,no-resolve"` + "\n" + `  - "MATCH,其他"` + "\n",
+		// One group, every line and protocol in line order: the user picks.
+		"  - name: 节点选择\n    type: select\n    proxies:\n      - \"香港 中转 Hysteria2\"\n      - \"香港 中转 REALITY\"\n" +
+			"      - \"香港 中转-2 Hysteria2\"\n      - \"香港 中转-2 REALITY\"\n      - \"tcp-only REALITY\"\n      - \"DIRECT\"\n",
+		// 全局 mode starts on the picked node, not on DIRECT.
+		"  - name: GLOBAL\n    type: select\n    proxies:\n      - \"节点选择\"\n      - \"香港 中转 Hysteria2\"\n",
+		`  - "GEOIP,CN,DIRECT,no-resolve"` + "\n" + `  # 其余全部走「节点选择」里选中的节点` + "\n" + `  - "MATCH,节点选择"` + "\n",
 		"2027-01-15 08:00 UTC",
 	} {
 		if !strings.Contains(y, want) {
@@ -86,6 +86,9 @@ func TestClashConfig(t *testing.T) {
 	}
 	if strings.Count(y, "type: hysteria2") != 2 || strings.Count(y, "type: vless") != 3 {
 		t.Error("proxy count")
+	}
+	if strings.Contains(y, "PROCESS-NAME") || strings.Count(y, "type: select") != 2 {
+		t.Error("the config routes by itself instead of leaving the choice to the user")
 	}
 	if strings.Contains(y, "\t") {
 		t.Error("tab in YAML")

@@ -51,24 +51,6 @@ func (e Endpoint) HY2Link() string {
 	return u.String()
 }
 
-// Process names that the client config routes by default (docs/07
-// section 5). PROCESS-NAME matching in mihomo ignores case.
-var (
-	// StreamProcesses push live streams.
-	StreamProcesses = []string{
-		"obs64.exe", "obs32.exe", "obs", // Windows; macOS and Linux
-		"TikTok LIVE Studio.exe", "Streamlabs OBS.exe", "Streamlabs Desktop.exe",
-	}
-	// GameProcesses are common games played on overseas servers. Games
-	// that are not installed never match.
-	GameProcesses = []string{
-		"VALORANT-Win64-Shipping.exe", "cs2.exe", "r5apex.exe", "r5apex_dx12.exe",
-		"TslGame.exe", "League of Legends.exe", "FortniteClient-Win64-Shipping.exe",
-		"dota2.exe", "Overwatch.exe", "GTA5.exe", "RainbowSix.exe", "cod.exe",
-		"EscapeFromTarkov.exe", "RustClient.exe", "destiny2.exe", "Marvel-Win64-Shipping.exe",
-	}
-)
-
 // q quotes a YAML scalar. JSON strings are valid YAML double-quoted
 // scalars, which keeps names with spaces or CJK characters intact.
 func q(s string) string {
@@ -80,9 +62,11 @@ func q(s string) string {
 }
 
 // ClashConfig is a complete mihomo configuration for Clash Verge Rev and
-// other mihomo clients (Windows, macOS, Linux): TUN on, games to the 游戏
-// group (Hysteria2 first), streaming software to 直播推流 (REALITY first),
-// mainland China direct, the rest to 其他 (REALITY first).
+// other mihomo clients (Windows, macOS, Linux). It decides nothing for
+// the user (docs/07 section 5): every line and protocol is a node of one
+// group, 节点选择, where the user picks; the client's own mode switch
+// picks between 规则 (LAN and mainland China direct, the rest through
+// the node) and 全局 (everything through the node).
 func ClashConfig(eps []Endpoint, now time.Time) string {
 	var b strings.Builder
 	w := func(format string, a ...any) { fmt.Fprintf(&b, format+"\n", a...) }
@@ -108,10 +92,11 @@ func ClashConfig(eps []Endpoint, now time.Time) string {
 	w("#")
 	w("# 用法：Clash Verge Rev →「订阅」→「新建」→ 类型选 Local → 选择这个文件，然后启用它；")
 	w("# 再到「设置」里打开「虚拟网卡模式」（TUN），游戏这类不认系统代理的程序才会进代理。")
-	w("# 分流：游戏进程走「游戏」组（默认 Hysteria2），推流软件走「直播推流」组（默认 REALITY），")
-	w("# 国内网站直连，其余走「其他」组。各组用哪条线路可以随时在「代理」页切换。")
-	w("# 把你玩的游戏加进来：在下面 rules 里照样子加一行 PROCESS-NAME,进程名,游戏")
-	w("# （Windows 进程名在任务管理器「详细信息」里看，带 .exe）。")
+	w("#")
+	w("# 怎么走由你决定：")
+	w("#   线路和协议：「代理」页的「节点选择」，每条线路的 Hysteria2（UDP）和 REALITY（TCP）各是一个节点，选哪个走哪个。")
+	w("#   模式：首页的「规则」= 绕过局域网和中国大陆（国内直连，其余走选中的节点）；")
+	w("#         「全局」= 全部走选中的节点（国内也走代理）；「直连」= 不走代理。")
 	w("# 这个文件里有线路密码，不要发给别人。")
 	w("")
 	w("mixed-port: 7897")
@@ -121,7 +106,6 @@ func ClashConfig(eps []Endpoint, now time.Time) string {
 	w("ipv6: %t", v6)
 	w("unified-delay: true")
 	w("tcp-concurrent: true")
-	w("find-process-mode: strict")
 	w("profile:")
 	w("  store-selected: true")
 	w("  store-fake-ip: true")
@@ -153,10 +137,10 @@ func ClashConfig(eps []Endpoint, now time.Time) string {
 	w("    - https://doh.pub/dns-query")
 	w("")
 	w("proxies:")
-	var hy2, reality []string
+	var nodes []string // in line order: Hysteria2, then REALITY
 	for _, e := range eps {
 		if e.HasHY2() {
-			hy2 = append(hy2, e.hy2Name())
+			nodes = append(nodes, e.hy2Name())
 			w("  - name: %s", q(e.hy2Name()))
 			w("    type: hysteria2")
 			w("    server: %s", q(e.Host))
@@ -167,7 +151,7 @@ func ClashConfig(eps []Endpoint, now time.Time) string {
 			w("    alpn:")
 			w("      - h3")
 		}
-		reality = append(reality, e.realityName())
+		nodes = append(nodes, e.realityName())
 		w("  - name: %s", q(e.realityName()))
 		w("    type: vless")
 		w("    server: %s", q(e.Host))
@@ -189,18 +173,21 @@ func ClashConfig(eps []Endpoint, now time.Time) string {
 	}
 	w("")
 	w("proxy-groups:")
-	group := func(name string, first, second []string) {
+	group := func(name string, proxies []string) {
 		w("  - name: %s", name)
 		w("    type: select")
 		w("    proxies:")
-		for _, p := range append(append(append([]string{}, first...), second...), "DIRECT") {
+		for _, p := range proxies {
 			w("      - %s", q(p))
 		}
 	}
-	group("游戏", hy2, reality)
-	group("直播推流", reality, hy2)
-	group("其他", reality, hy2)
+	group("节点选择", append(nodes, "DIRECT"))
+	// 全局 mode uses the group named GLOBAL. mihomo's own GLOBAL starts
+	// on DIRECT, so switching to 全局 would quietly stop proxying: this
+	// one starts on the node picked in 节点选择 and still lists every node.
+	group("GLOBAL", append(append([]string{"节点选择"}, nodes...), "DIRECT"))
 	w("")
+	w("# 「规则」模式按下面的顺序匹配；「全局」模式不看规则。")
 	w("rules:")
 	w("  # 局域网直连")
 	for _, c := range []string{"IP-CIDR,10.0.0.0/8", "IP-CIDR,172.16.0.0/12", "IP-CIDR,192.168.0.0/16",
@@ -209,17 +196,11 @@ func ClashConfig(eps []Endpoint, now time.Time) string {
 		w("  - %s", q(c+",DIRECT,no-resolve"))
 	}
 	w("  - %s", q("DOMAIN-SUFFIX,local,DIRECT"))
-	w("  # 推流软件")
-	for _, p := range StreamProcesses {
-		w("  - %s", q("PROCESS-NAME,"+p+",直播推流"))
-	}
-	w("  # 游戏：常见的海外服游戏，没装的不会匹配；在这里加上你玩的游戏")
-	for _, p := range GameProcesses {
-		w("  - %s", q("PROCESS-NAME,"+p+",游戏"))
-	}
-	w("  # 国内直连（GeoSite/GeoIP 数据 Clash Verge Rev 自带）")
+	w("  # 中国大陆直连（GeoSite/GeoIP 数据 Clash Verge Rev 自带）；国内也想走代理就切到「全局」，")
+	w("  # 或者删掉这两行")
 	w("  - %s", q("GEOSITE,cn,DIRECT"))
 	w("  - %s", q("GEOIP,CN,DIRECT,no-resolve"))
-	w("  - %s", q("MATCH,其他"))
+	w("  # 其余全部走「节点选择」里选中的节点")
+	w("  - %s", q("MATCH,节点选择"))
 	return b.String()
 }

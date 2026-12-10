@@ -137,7 +137,7 @@ function LineCard({ hub }) {
       ${d.release_relay && html`<p class="hint">或者直接从 GitHub 下载：</p>
         <${Code} text=${d.release_relay} />`}
       <h3 style="margin: 12px 0 8px">3. 电脑</h3>
-      <p class="hint">Windows 和 macOS 都用 Clash Verge Rev：「订阅」→「新建」→ 类型选 Local，选中转机生成的 clash-端口.yaml；再到「设置」里打开「虚拟网卡模式」。游戏进程默认走 Hysteria2（UDP，丢包时没有队头阻塞），推流软件默认走 REALITY（TCP，运营商限速 UDP 时更稳），国内网站直连。</p>
+      <p class="hint">Windows 和 macOS 都用 Clash Verge Rev：「订阅」→「新建」→ 类型选 Local，选中转机生成的 clash-端口.yaml；再到「设置」里打开「虚拟网卡模式」。在「代理」页的「节点选择」里选线路和协议（每条线路有 Hysteria2 和 REALITY 两个节点），在首页选「规则」（绕过局域网和中国大陆）或「全局」（全部走代理）。</p>
       <p class="hint">以后在服务器上：nettest-probe line links 再看链接和配置，line status 看状态，line uninstall 卸载。</p>`}
   <//>`;
 }

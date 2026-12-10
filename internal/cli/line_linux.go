@@ -895,11 +895,7 @@ func printRelay(prog string, r relayLine) {
 	fmt.Printf("  把它下载到电脑上（例如 scp root@%s:%s .），或者在这里执行 %s line links --yaml --port %d 复制全部输出\n",
 		e.Host, clash, prog, r.Port)
 	fmt.Println("  Clash Verge Rev →「订阅」→「新建」→ 类型选 Local → 选择这个文件；再到「设置」里打开「虚拟网卡模式」")
-	if e.HasHY2() {
-		fmt.Println("  游戏走「游戏」组（默认 Hysteria2），推流软件走「直播推流」组（默认 REALITY），可以在「代理」页切换")
-	} else {
-		fmt.Println("  这条线路只有 REALITY（TCP），游戏和推流都走它")
-	}
+	fmt.Println("  用哪个节点（线路和协议）在「代理」页的「节点选择」里选；首页「规则」= 绕过局域网和中国大陆，「全局」= 全部走代理")
 	fmt.Println("\n分享链接（v2rayN、Shadowrocket、NekoBox 等可以直接导入）:")
 	if link := e.HY2Link(); link != "" {
 		fmt.Println("  " + link)

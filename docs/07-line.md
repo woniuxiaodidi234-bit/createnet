@@ -9,19 +9,21 @@
 
 - **落地**：sing-box 在**同一个端口号**上提供两种协议：TCP 上是 VLESS + Vision + REALITY，UDP 上是 Hysteria2。
 - **中转**：`nettest-probe` 自带的用户态转发服务，把一个端口的 TCP 和 UDP 原样转给落地。中转上没有密钥，解不开流量。
-- **电脑**：Windows 和 macOS 都用 Clash Verge Rev（mihomo 内核），打开虚拟网卡（TUN）模式，按进程分流：游戏走 Hysteria2，推流软件走 REALITY，国内网站直连。
+- **电脑**：Windows 和 macOS 都用 Clash Verge Rev（mihomo 内核），打开虚拟网卡（TUN）模式。走哪条线路、用哪个协议、全局还是绕过国内，都由用户在客户端里选，配置不替用户做决定（第 5 节）。
 
 测量部分不变：探针不碰业务流量；线路的延迟、丢包和高峰表现仍由中转、落地上的探针实测（A 级）。
 
 ## 1. 协议选择
 
-| 用途 | 默认协议 | 理由 |
+两个协议都提供，用哪个由用户在客户端里选。下表是建议：
+
+| 用途 | 建议的协议 | 理由 |
 |---|---|---|
 | 游戏（TCP 和 UDP 都要） | Hysteria2（QUIC，走 UDP） | 游戏的 UDP 包直接装进 QUIC 数据报，不经过 TCP，丢一个包不会卡住后面的包（没有队头阻塞）；游戏的 TCP 连接也走这条 QUIC 连接 |
 | 直播推流（RTMP、SRT 等） | VLESS + Vision + REALITY（TCP） | 长时间、大流量的 UDP 在晚高峰更容易被运营商限速或丢弃；推流不在乎几十毫秒的延迟，更看重稳定；跨境那段 TCP 由中转的 BBR 控制 |
 | 其他（网页、下载） | REALITY | 同上 |
 
-两个协议互为备用：「游戏」组的第二项是 REALITY（UDP 用 XUDP 装在 TCP 里传），运营商封锁或限速 UDP 时在客户端里切过去即可；「直播推流」组的第二项是 Hysteria2；每组最后都有 DIRECT（直连）。各组都是 `select`（手动选择），不用 `url-test` 自动切换：自动切换会在游戏中途换线路，连接全部断开。
+两个协议互为备用：REALITY 也能传 UDP（用 XUDP 装在 TCP 里），运营商封锁或限速 UDP 时在客户端里切到 REALITY 即可。节点组是 `select`（手动选择），不用 `url-test` 自动切换：自动切换会在游戏中途换线路，连接全部断开。
 
 **隐蔽性**：
 
@@ -186,18 +188,20 @@ nettest-probe forward add 23457 落地地址:9481
 
 ### 5.1 Clash Verge Rev（Windows、macOS 推荐）
 
-Windows 上的 Netch 可以按进程代理，macOS 上没有 Netch。Clash Verge Rev 的虚拟网卡模式加进程规则可以做到同样的事，两个系统通用，开源。
+和 Netch 一样，用户自己选线路、协议和模式：Clash Verge Rev 的虚拟网卡模式接管全部程序（包括不认系统代理的游戏），Windows 和 macOS 通用，开源，支持 Hysteria2 和 REALITY。
 
 1. 安装 Clash Verge Rev，「订阅」→「新建」→ 类型选 Local → 选择从中转机拷下来的 `clash-<端口>.yaml`（`scp root@中转:/etc/nettest/line/clash-<端口>.yaml .`，或者在中转上执行 `nettest-probe line links --yaml --port <端口>` 复制输出）。
 2. 「设置」里打开「虚拟网卡模式」（需要管理员权限，按提示安装服务模式）。游戏一般不认系统代理，只有虚拟网卡模式才能接管它的 TCP 和 UDP。
-3. 「代理」页可以看到三个组，随时切换。
+3. 选线路和协议：「代理」页的「节点选择」组里，每条线路的 Hysteria2 和 REALITY 各是一个节点（名字是「线路名 协议」），选哪个走哪个，随时可以换。
+4. 选模式：首页的「规则」= 绕过局域网和中国大陆（国内直连，其余走选中的节点）；「全局」= 全部走选中的节点，国内也走代理；「直连」= 不走代理。
 
 生成的配置：
 
 - `mixed-port: 7897`；TUN 用 `stack: mixed`、`auto-route`、`auto-detect-interface`，劫持所有 53 端口的 DNS 请求。
 - DNS：fake-ip 模式，国内用阿里和腾讯的 DoH。走代理的境外域名不在本地解析，由落地解析，不会泄露给国内 DNS。
-- 规则（从上到下）：局域网直连 → 推流软件（OBS、TikTok LIVE Studio、Streamlabs）走「直播推流」→ 常见海外服游戏的进程（VALORANT、CS2、Apex、PUBG、英雄联盟、Fortnite、Dota 2、守望先锋、GTA5、彩虹六号、使命召唤、逃离塔科夫、Rust、命运 2、漫威争锋）走「游戏」→ 国内域名（GEOSITE cn）和国内 IP（GEOIP CN，不为它解析域名）直连 → 其余走「其他」。GeoSite、GeoIP 数据 Clash Verge Rev 自带。
-- **加上自己玩的游戏**：在 rules 里照样子加一行 `PROCESS-NAME,进程名,游戏`。Windows 的进程名在任务管理器的「详细信息」里看（带 `.exe`）；macOS 在「活动监视器」里看（不带 `.exe`）。内置列表都是 Windows 的进程名。进程名不区分大小写。
+- 只有一个节点组「节点选择」：按线路的顺序列出每条线路的 Hysteria2、REALITY，最后是 DIRECT。默认选第一个，用户改了以后客户端会记住（`store-selected`）。
+- 「全局」模式用的是名为 GLOBAL 的组。mihomo 自带的 GLOBAL 默认选 DIRECT（实测 1.19.34），切到全局反而不走代理，所以配置里定义了 GLOBAL：第一项是「节点选择」（跟着用户选的节点走），后面也列出全部节点和 DIRECT。
+- 规则（「规则」模式，从上到下）：局域网直连 → 国内域名（GEOSITE cn）和国内 IP（GEOIP CN，不为它解析域名）直连 → 其余走「节点选择」。GeoSite、GeoIP 数据 Clash Verge Rev 自带。没有按进程或网站分流的规则：工具不替用户决定哪个程序走哪个协议。想按程序分，可以自己在 rules 里加 `PROCESS-NAME,进程名,节点名`。
 - 只有线路地址是 IPv6 时才打开 `ipv6`。
 
 ### 5.2 其他客户端
@@ -244,18 +248,19 @@ Windows 上的 Netch 可以按进程代理，macOS 上没有 Netch。Clash Verge
 
 2026-12 在容器里做了全流程实测：汇总端加 `/line.sh` 装好落地（伪装目标是本地的 TLS 1.3 假网站）和中转，用 mihomo 1.19.34（Clash Verge Rev 用的内核）按生成的配置连接：
 
-- 「游戏」组（Hysteria2）和「直播推流」组（REALITY）都能经过中转访问 TCP 服务，UDP 回显 20/20（100 字节）和 5/5（1200 字节）；`PROCESS-NAME` 规则按进程选对了组；带 X25519MLKEM768 也能连上 sing-box 1.14.8；`mihomo -t` 检查生成的配置通过。
+- Hysteria2 和 REALITY 节点都能经过中转访问 TCP 服务，UDP 回显 20/20（100 字节）和 5/5（1200 字节）；当时的配置还有按进程分流的规则，`PROCESS-NAME` 选对了组（后来按用户的意见去掉了，见第 5.1 节）；带 X25519MLKEM768 也能连上 sing-box 1.14.8；`mihomo -t` 检查生成的配置通过。
 - 主动探测中转和落地的端口，不论 SNI 对不对，看到的都是伪装网站（TLS 1.3，h2）。
 - 停掉中转的转发后，TCP 和 UDP 都失败（证明流量确实经过中转）；证书指纹改错一位后 Hysteria2 拒绝连接。
 - 重复执行 landing、relay 时密钥和端口不变；`uninstall --port` 和完整卸载只删本工具建的东西，手动添加的转发规则保留；离线安装时错误的压缩包被拒绝。
 - 回环测试中，中转转发让 UDP 往返中位数增加 0.05–0.1 ms。
+- 去掉按进程分流以后，用 mihomo 1.19.34 加载生成的配置：`mihomo -t` 通过；「节点选择」列出全部线路的两种协议；GLOBAL 默认是「节点选择」，在「节点选择」里换了节点后全局模式跟着换；规则模式和全局模式可以互相切换。
 - 询问设置（用 `script` 提供终端，另一个程序占着 443）：第一次 landing 建议并采用 8443，密码生成的 UUID 和 Xray 一致；`-y` 时自动改用 8443；`--port 443` 报错并给出 8443；`--ask` 全部回车时线路码不变；relay 对非数字、被占用的端口重新询问；relay 询问时选"只转发 TCP"、填 NAT 外部地址（域名）和端口，输出只有 REALITY 的链接；落地地址填域名（`LOCALHOST.` 规范成 `localhost`）时中转按域名转发并连通，中转地址填 `[2001:db8::7]` 时链接写成 `[2001:db8::7]:端口`；`relay --ask` 全部回车时沿用自己的端口。
 
 注意：环境变量 `NO_PROXY` 包含 127.0.0.1 时，`curl --socks5` 对这个地址也会直连、不经过代理，测出的是假结果；要加 `--noproxy ''`。
 
 ## 10. 限制
 
-- Hysteria2 没有做端口跳跃，也没有开 salamander 混淆。有的运营商会对单个 UDP 端口的大流量限速；遇到时先在「游戏」组切到 REALITY。
+- Hysteria2 没有做端口跳跃，也没有开 salamander 混淆。有的运营商会对单个 UDP 端口的大流量限速；遇到时先在「节点选择」里切到 REALITY。
 - 不做 NaiveProxy、Trojan 这类需要域名和正式证书的协议。
 - 搭线路只支持 Linux 服务器。
 - sing-box 的版本写死在程序里，升级要发新版 nettest（改 `internal/line/singbox.go` 里的版本号和四个 SHA-256）。

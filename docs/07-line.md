@@ -74,7 +74,7 @@ curl -fsSL -k --pinnedpubkey 'sha256//…' 'https://汇总端:9480/line.sh' | su
 
 自动检测公网地址的顺序：`--addr`，汇总端的 `GET /ip`（有汇总端时），网卡上的公网地址。从 GitHub 下载、又没有汇总端时，网卡上只有内网地址的云服务器（阿里云、腾讯云、AWS 等的 1:1 NAT）检测不到，需要在命令末尾加上 `--addr 公网IP`。不用第三方的"查本机 IP"服务（AGENTS.md 规则 6）。
 
-发布由 CI 完成：在公开仓库推送 `v*` 标签时，`scripts/build-release.sh` 在环境变量 `RELEASE_REPO=<仓库>` 下编译，把仓库名写进程序（`version.Repo`），并用 `scripts/linesh` 按刚编好的 `nettest-probe-linux-*` 生成 `line.sh`，再和其他文件一起上传到 GitHub Release（docs/06 第 3 节）。
+发布由 CI 完成：在公开仓库推送 `v*` 标签，或者在 Actions 页面手动运行 ci 并填写版本号时，`scripts/build-release.sh` 在环境变量 `RELEASE_REPO=<仓库>` 下编译，把仓库名写进程序（`version.Repo`），并用 `scripts/linesh` 按刚编好的 `nettest-probe-linux-*` 生成 `line.sh`，再和其他文件一起上传到 GitHub Release（docs/06 第 3 节）。
 
 ### 3.1 落地：`line landing`
 

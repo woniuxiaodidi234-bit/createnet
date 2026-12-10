@@ -39,9 +39,9 @@ dist/
 
 探针的目标平台：linux/amd64、linux/arm64、linux/arm（v7）、linux/386、linux/mipsle（softfloat，路由器用）、windows/amd64、windows/arm64、darwin/amd64、darwin/arm64、android/arm64（在 Termux 里运行）。
 
-GitHub Actions（`.github/workflows/ci.yml`）：每次推送和提交 PR 时运行 `go vet`（另外用 `GOOS=windows`、`GOOS=darwin` 各检查一次）、`go test` 和 `scripts/build-release.sh`；推送 `v*` 标签时，编译时设置 `RELEASE_REPO=<本仓库>`（写进程序的 `version.Repo`，并生成 `line.sh`），再用 `gh release create` 把 `dist/` 下的全部文件上传到 GitHub Release，发布说明里写着搭线路的两条命令。本仓库分支上的 PR 不重复运行（推送时已经跑过），同一分支有新的推送时取消还没跑完的旧运行。
+GitHub Actions（`.github/workflows/ci.yml`）：每次推送和提交 PR 时运行 `go vet`（另外用 `GOOS=windows`、`GOOS=darwin` 各检查一次）、`go test` 和 `scripts/build-release.sh`；发布有两种触发方式：推送 `v*` 标签；或者在 Actions 页面手动运行 ci 并填写版本号（`workflow_dispatch`，由这次运行在当前提交上创建标签）。发布时编译设置 `RELEASE_REPO=<本仓库>`（写进程序的 `version.Repo`，并生成 `line.sh`），再把 `dist/` 下的全部文件上传到 GitHub Release，发布说明里写着搭线路的两条命令；这个标签已经有在网页上手动建的 Release 时，只上传文件（它没有说明时补上说明）。版本号必须像 `v0.1.0`。本仓库分支上的 PR 不重复运行（推送时已经跑过），同一分支有新的推送时取消还没跑完的旧运行。
 
-公开仓库是 [woniuxiaodidi234-bit/createnet](https://github.com/woniuxiaodidi234-bit/createnet)，Releases 从这里发布；开发用的私有仓库 nettest 的提交按需同步过去。
+公开仓库是 [woniuxiaodidi234-bit/createnet](https://github.com/woniuxiaodidi234-bit/createnet)，Releases 从这里发布；开发用的私有仓库 nettest 的提交按需同步过去。在云端开发会话里只能推送分支、不能推送标签，所以发布用手动运行 ci 的方式。
 
 ## 4. 第二阶段（暂不实现）
 

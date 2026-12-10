@@ -5,14 +5,22 @@ on:
     branches: ["**"]
     tags: ["v*"]
   pull_request:
+  # Publishing without pushing a tag: Actions → ci → Run workflow, with
+  # the version. The run creates the tag and the release (docs/06 section 3).
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "要发布的版本号，例如 v0.1.0（会创建这个标签和 Release）"
+        required: true
 
 permissions:
   contents: read
 
-# A newer push to the same branch cancels the run it supersedes.
+# A newer push to the same branch cancels the run it supersedes; tag and
+# manual release runs are never cancelled.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   test:
@@ -39,7 +47,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
-      contents: write # only used by the release step on v* tags
+      contents: write # only used by the release step
     steps:
       - uses: actions/checkout@v5
         with:
@@ -47,16 +55,35 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+      # A release is a v* tag, or a manual run with its version.
+      - name: release version
+        id: v
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          v=
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            v=$INPUT_VERSION
+          elif [ "$GITHUB_REF_TYPE" = tag ]; then
+            v=$GITHUB_REF_NAME
+          fi
+          if [ -n "$v" ] && ! printf '%s\n' "$v" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$'; then
+            echo "版本号应该像 v0.1.0，收到的是: $v" >&2
+            exit 1
+          fi
+          echo "tag=$v" >>"$GITHUB_OUTPUT"
       - name: cross-compile
         env:
-          # A v* tag is a release of this repository: it gets a line.sh
-          # that downloads from here (docs/07 section 3).
-          RELEASE_REPO: ${{ startsWith(github.ref, 'refs/tags/v') && github.repository || '' }}
-        run: ./scripts/build-release.sh
+          # A release gets a line.sh that downloads from this repository
+          # (docs/07 section 3).
+          RELEASE_REPO: ${{ steps.v.outputs.tag != '' && github.repository || '' }}
+          TAG: ${{ steps.v.outputs.tag }}
+        run: ./scripts/build-release.sh ${TAG:+"$TAG"}
       - name: release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: steps.v.outputs.tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.v.outputs.tag }}
         run: |
           url="https://github.com/$GITHUB_REPOSITORY/releases/latest/download/line.sh"
           {
@@ -71,5 +98,14 @@ jobs:
             echo
             echo "汇总端用 nettest-hub-linux-amd64.tar.gz（ARM 服务器用 arm64），各平台探针是 nettest-probe-*，校验值在 SHA256SUMS。说明见 README。"
           } >"$RUNNER_TEMP/notes.md"
-          gh release create "$GITHUB_REF_NAME" dist/* \
-            --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
+          # A release made by hand on the website for this tag only gets
+          # the files (and these notes when it has none).
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+            if [ -z "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body)" ]; then
+              gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/notes.md"
+            fi
+          else
+            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
+          fi

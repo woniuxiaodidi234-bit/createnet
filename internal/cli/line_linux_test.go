@@ -84,6 +84,21 @@ func TestRelayLine(t *testing.T) {
 	}
 }
 
+func TestRelayTCPOnly(t *testing.T) {
+	ep := testEndpoint(t, false)
+	r := relayLine{Port: 20443, Addr: "198.51.100.9", Name: "jp 经 hk", Landing: ep, TCPOnly: true}
+	if e := r.endpoint(); e.HasHY2() || e.CertSHA256 != "" || e.UUID != ep.UUID || e.Validate() != nil {
+		t.Fatalf("TCP-only endpoint: %+v", e)
+	}
+	if rule := r.rule(); !rule.TCP || rule.UDP {
+		t.Fatalf("TCP-only rule: %+v", rule)
+	}
+	st := lineState{Relays: []relayLine{r}}
+	if w := st.wantedPorts(); len(w) != 1 || w[0].Proto != "tcp" {
+		t.Fatalf("wanted %v", w)
+	}
+}
+
 func TestWantedPorts(t *testing.T) {
 	st := lineState{
 		Landing: &line.Landing{Port: 443},

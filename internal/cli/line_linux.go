@@ -67,6 +67,7 @@ type relayLine struct {
 	PublicPort int           `json:"public_port,omitempty"` // port clients use, when NAT maps another
 	Addr       string        `json:"addr"`                  // address clients use
 	Name       string        `json:"name"`
+	TCPOnly    bool          `json:"tcp_only,omitempty"` // forward TCP only: REALITY without Hysteria2
 	Landing    line.Endpoint `json:"landing"`
 }
 
@@ -75,7 +76,11 @@ func (r relayLine) endpoint() line.Endpoint {
 	if p == 0 {
 		p = r.Port
 	}
-	return r.Landing.Via(r.Name, r.Addr, p)
+	e := r.Landing.Via(r.Name, r.Addr, p)
+	if r.TCPOnly {
+		e.Password, e.CertSHA256, e.HY2SNI = "", "", ""
+	}
+	return e
 }
 
 func (r relayLine) target() string {
@@ -83,7 +88,7 @@ func (r relayLine) target() string {
 }
 
 func (r relayLine) rule() forward.Rule {
-	return forward.Rule{Port: r.Port, Target: r.target(), TCP: true, UDP: r.Landing.HasHY2()}
+	return forward.Rule{Port: r.Port, Target: r.target(), TCP: true, UDP: r.Landing.HasHY2() && !r.TCPOnly}
 }
 
 func loadLineState() (lineState, error) {
@@ -353,7 +358,11 @@ func cmdLineLanding(prog string, args []string) error {
 		return err
 	}
 	if set["addr"] {
-		l.Addr = strings.TrimSpace(*addr)
+		if l.Addr = normAddr(*addr); l.Addr != "" && l.Addr != "auto" {
+			if err := validAddr(l.Addr); err != nil {
+				return fmt.Errorf("--addr %q: %v", *addr, err)
+			}
+		}
 	}
 
 	// Ports are settled before anything is downloaded. A port the running
@@ -372,18 +381,33 @@ func cmdLineLanding(prog string, args []string) error {
 		return portFree(need)
 	}
 	var report []string
+	detected := ""
 	if !yes && (prev == nil || *askAgain) {
 		if p, done := openTTY(); p != nil {
+			if !set["addr"] && (l.Addr == "" || l.Addr == "auto") {
+				if a, source, err := publicAddr(ctx, l.Addr); err == nil {
+					l.Addr, detected = a, "地址: "+a+"（"+source+"）"
+				} else {
+					l.Addr = ""
+					fmt.Fprintln(p.out, "  没有检测到本机的公网地址，问到地址时请手动输入")
+				}
+			}
 			what := landingAsk{
 				proto:       !set["proto"] && !set["tcp-only"],
 				port:        !set["port"],
 				password:    !set["password"] && !set["uuid"],
+				addr:        !set["addr"],
+				sni:         !set["sni"] && !set["dest"],
+				name:        !set["name"],
 				hasPassword: prev != nil && !*reset,
 			}
 			typed, err := askLanding(p, &l, what, checkPort)
 			done()
 			if err != nil {
 				return err
+			}
+			if detected != "" && !strings.HasPrefix(detected, "地址: "+l.Addr+"（") {
+				detected = ""
 			}
 			if typed != "" {
 				pw = typed
@@ -444,14 +468,17 @@ func cmdLineLanding(prog string, args []string) error {
 			return err
 		}
 	}
-	if l.Addr == "" || l.Addr == "auto" {
+	switch {
+	case l.Addr == "" || l.Addr == "auto":
 		a, source, err := publicAddr(ctx, l.Addr)
 		if err != nil {
 			return err
 		}
 		l.Addr = a
 		report = append(report, "地址: "+a+"（"+source+"）")
-	} else {
+	case detected != "":
+		report = append(report, detected)
+	default:
 		report = append(report, "地址: "+l.Addr)
 	}
 	if err := l.Validate(); err != nil {
@@ -625,9 +652,11 @@ func cmdLineRelay(prog string, bin ProbeBin, args []string) error {
 	addr := fset.String("addr", "", "客户端连接这台中转用的地址（默认自动检测公网 IP；auto 表示重新检测）")
 	publicPort := fset.Int("public-port", 0, "客户端连接用的端口：NAT 机映射到外面的端口（默认同 --port）")
 	name := fset.String("name", "", "线路名称，显示在客户端里（默认「落地名称 经 本机主机名」）")
+	proto := fset.String("proto", "both", "转发哪些协议：both 是 TCP 和 UDP（REALITY + Hysteria2），reality 只转发 TCP")
 	var yes bool
-	fset.BoolVar(&yes, "y", false, "不询问端口，用参数或随机端口")
+	fset.BoolVar(&yes, "y", false, "不询问，全部用参数和默认值")
 	fset.BoolVar(&yes, "yes", false, "同 -y")
+	askAgain := fset.Bool("ask", false, "已经搭好时，重新询问协议、端口、地址和名称")
 	pos, err := parse(fset, args, "线路码（在落地机上运行 landing 或 links 得到）")
 	if err != nil {
 		return err
@@ -666,6 +695,19 @@ func cmdLineRelay(prog string, bin ProbeBin, args []string) error {
 		}
 		r.PublicPort = *publicPort
 	}
+	if set["proto"] {
+		switch strings.ToLower(strings.TrimSpace(*proto)) {
+		case "both", "all":
+			r.TCPOnly = false
+		case "reality", "tcp":
+			r.TCPOnly = true
+		default:
+			return fmt.Errorf("--proto %q 只能是 both（TCP 和 UDP）或 reality（只转发 TCP）", *proto)
+		}
+	}
+	if !ep.HasHY2() {
+		r.TCPOnly = false // the landing has no Hysteria2: TCP is all there is
+	}
 	if set["name"] || r.Name == "" {
 		r.Name = strings.TrimSpace(*name)
 		if r.Name == "" {
@@ -679,7 +721,11 @@ func cmdLineRelay(prog string, bin ProbeBin, args []string) error {
 		return err
 	}
 	if set["addr"] {
-		r.Addr = strings.TrimSpace(*addr)
+		if r.Addr = normAddr(*addr); r.Addr != "" && r.Addr != "auto" {
+			if err := validAddr(r.Addr); err != nil {
+				return fmt.Errorf("--addr %q: %v", *addr, err)
+			}
+		}
 	}
 	taken := func(p int) error {
 		for i, o := range st.Relays {
@@ -689,30 +735,69 @@ func cmdLineRelay(prog string, bin ProbeBin, args []string) error {
 		}
 		return nil
 	}
+	// A port this line's forwarding already holds is not "taken".
+	old := relayLine{}
+	if idx >= 0 {
+		old = st.Relays[idx]
+	}
+	checkPort := func(p int, tcpOnly bool) error {
+		if err := taken(p); err != nil {
+			return err
+		}
+		need := forward.Rule{Port: p, TCP: true, UDP: ep.HasHY2() && !tcpOnly}
+		if idx >= 0 && p == oldPort {
+			need.TCP = false
+			need.UDP = need.UDP && !old.rule().UDP
+		}
+		if !need.TCP && !need.UDP {
+			return nil
+		}
+		return portFree(need)
+	}
+
+	var report []string
+	detected := ""
+	if !yes && (idx < 0 || *askAgain) {
+		if p, done := openTTY(); p != nil {
+			if r.Port == 0 {
+				if r.Port, err = pickPort(); err != nil {
+					done()
+					return err
+				}
+			}
+			if !set["addr"] && (r.Addr == "" || r.Addr == "auto") {
+				if a, source, err := publicAddr(ctx, r.Addr); err == nil {
+					r.Addr, detected = a, "地址: "+a+"（"+source+"）"
+				} else {
+					r.Addr = ""
+					fmt.Fprintln(p.out, "  没有检测到本机的公网地址，问到地址时请手动输入")
+				}
+			}
+			err := askRelay(p, &r, relayAsk{
+				proto:      ep.HasHY2() && !set["proto"],
+				port:       !set["port"],
+				addr:       !set["addr"],
+				publicPort: !set["public-port"],
+				name:       !set["name"],
+			}, checkPort)
+			done()
+			if err != nil {
+				return err
+			}
+			if detected != "" && !strings.HasPrefix(detected, "地址: "+r.Addr+"（") {
+				detected = ""
+			}
+		} else {
+			done()
+		}
+	}
 	if r.Port == 0 {
 		if r.Port, err = pickPort(); err != nil {
 			return err
 		}
-		if !yes {
-			if p, done := openTTY(); p != nil {
-				fmt.Fprintln(p.out, "设置中转：直接回车用方括号里的默认值（加 -y 不再询问）")
-				r.Port, err = p.askPort("本机监听的端口（TCP 和 UDP 同号；国内服务器别用 80、443，会查备案）", r.Port, func(n int) error {
-					if err := taken(n); err != nil {
-						return err
-					}
-					return portFree(forward.Rule{Port: n, TCP: true, UDP: ep.HasHY2()})
-				})
-				done()
-				if err != nil {
-					return err
-				}
-			} else {
-				done()
-			}
-		}
 	}
-	if err := taken(r.Port); err != nil {
-		return err
+	if err := checkPort(r.Port, r.TCPOnly); err != nil {
+		return fmt.Errorf("%v（用 --port 换一个端口）", err)
 	}
 	rule := r.rule()
 	if err := rule.Validate(); err != nil {
@@ -722,15 +807,17 @@ func cmdLineRelay(prog string, bin ProbeBin, args []string) error {
 		return fmt.Errorf("落地 %s 就是本机的 %d 端口，请用 --port 换一个端口", rule.Target, rule.Port)
 	}
 
-	var report []string
-	if r.Addr == "" || r.Addr == "auto" {
+	switch {
+	case r.Addr == "" || r.Addr == "auto":
 		a, source, err := publicAddr(ctx, r.Addr)
 		if err != nil {
 			return err
 		}
 		r.Addr = a
 		report = append(report, "地址: "+a+"（"+source+"）")
-	} else {
+	case detected != "":
+		report = append(report, detected)
+	default:
 		report = append(report, "地址: "+r.Addr)
 	}
 
@@ -808,7 +895,11 @@ func printRelay(prog string, r relayLine) {
 	fmt.Printf("  把它下载到电脑上（例如 scp root@%s:%s .），或者在这里执行 %s line links --yaml --port %d 复制全部输出\n",
 		e.Host, clash, prog, r.Port)
 	fmt.Println("  Clash Verge Rev →「订阅」→「新建」→ 类型选 Local → 选择这个文件；再到「设置」里打开「虚拟网卡模式」")
-	fmt.Println("  游戏走「游戏」组（默认 Hysteria2），推流软件走「直播推流」组（默认 REALITY），可以在「代理」页切换")
+	if e.HasHY2() {
+		fmt.Println("  游戏走「游戏」组（默认 Hysteria2），推流软件走「直播推流」组（默认 REALITY），可以在「代理」页切换")
+	} else {
+		fmt.Println("  这条线路只有 REALITY（TCP），游戏和推流都走它")
+	}
 	fmt.Println("\n分享链接（v2rayN、Shadowrocket、NekoBox 等可以直接导入）:")
 	if link := e.HY2Link(); link != "" {
 		fmt.Println("  " + link)

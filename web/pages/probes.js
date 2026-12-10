@@ -127,12 +127,12 @@ function LineCard({ hub }) {
     ${d && html`
       ${d.warnings.map((w) => html`<${Notice}>${w}<//>`)}
       <h3 style="margin: 8px 0">1. 落地机</h3>
-      <p class="hint">用 root 执行。会下载 sing-box 并校验 SHA-256：TCP 端口跑 VLESS + REALITY，同号的 UDP 端口跑 Hysteria2，开启 BBR，最后输出<b>线路码</b>。在终端里运行时会依次询问协议、端口和密码（直接回车用默认值，443 被占用时建议空闲端口）；也可以用参数：--port 端口、--proto reality 只开 TCP、--password 密码、--sni 伪装的网站（默认 www.microsoft.com），加 -y 不询问。</p>
+      <p class="hint">用 root 执行。会下载 sing-box 并校验 SHA-256：TCP 端口跑 VLESS + REALITY，同号的 UDP 端口跑 Hysteria2，开启 BBR，最后输出<b>线路码</b>。在终端里运行时会依次询问协议、端口、密码和地址（IP 或域名）（直接回车用默认值，443 被占用时建议空闲端口）；也可以用参数：--port 端口、--proto reality 只开 TCP、--password 密码、--sni 伪装的网站（默认 www.microsoft.com），加 -y 不询问。</p>
       <${Code} text=${d.landing} />
       ${d.release_landing && html`<p class="hint">或者直接从 GitHub 下载（<a href=${d.release} target="_blank" rel="noopener">${d.release.replace('https://', '')}</a>，汇总端关机也能用；国内机器连 GitHub 可能很慢）：</p>
         <${Code} text=${d.release_landing} />`}
       <h3 style="margin: 12px 0 8px">2. 中转机</h3>
-      <p class="hint">把命令里的 ${'<线路码>'} 换成落地输出的线路码，用 root 执行。中转只用自带的转发服务把 TCP 和 UDP 原样转给落地，不需要 iptables 或 GOST；最后输出 Clash Verge Rev 配置文件和分享链接。默认在 20000–50000 之间随机选端口（国内云服务器的 80/443 端口会检查备案），NAT 机加 --addr 外部地址 --public-port 外部端口。</p>
+      <p class="hint">把命令里的 ${'<线路码>'} 换成落地输出的线路码，用 root 执行。中转只用自带的转发服务把 TCP 和 UDP 原样转给落地，不需要 iptables 或 GOST；最后输出 Clash Verge Rev 配置文件和分享链接。默认在 20000–50000 之间随机选端口（国内云服务器的 80/443 端口会检查备案），NAT 机加 --addr 外部地址 --public-port 外部端口。在终端里运行时也会询问转发的协议、端口、地址（IP 或域名）和名称。</p>
       <${Code} text=${d.relay} />
       ${d.release_relay && html`<p class="hint">或者直接从 GitHub 下载：</p>
         <${Code} text=${d.release_relay} />`}

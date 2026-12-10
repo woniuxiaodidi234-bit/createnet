@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -53,6 +54,36 @@ func (p *prompter) ask(q, def string) (string, error) {
 	return s, nil
 }
 
+// askValid asks until valid accepts the answer.
+func (p *prompter) askValid(q, def string, valid func(string) error) (string, error) {
+	for {
+		a, err := p.ask(q, def)
+		if err != nil {
+			return "", err
+		}
+		if err := valid(a); err != nil {
+			fmt.Fprintln(p.out, "  "+err.Error())
+			continue
+		}
+		return a, nil
+	}
+}
+
+// askChoice asks for 1 or 2 and reports whether it was 2.
+func (p *prompter) askChoice(q string, second bool) (bool, error) {
+	def := "1"
+	if second {
+		def = "2"
+	}
+	a, err := p.askValid(q, def, func(a string) error {
+		if a != "1" && a != "2" {
+			return errors.New("请输入 1 或 2")
+		}
+		return nil
+	})
+	return a == "2", err
+}
+
 // askPort asks until the answer is a port that check accepts.
 func (p *prompter) askPort(q string, def int, check func(int) error) (int, error) {
 	for {
@@ -91,12 +122,13 @@ func freeLandingPort(check func(int) error) int {
 // landingAsk says which landing settings to ask for: those not given as
 // flags.
 type landingAsk struct {
-	proto, port, password bool
-	hasPassword           bool // Enter keeps the current password
+	proto, port, password, addr, sni, name bool
+	hasPassword                            bool // Enter keeps the current password
 }
 
-// askLanding asks for the protocols, the port and the password, in that
-// order (the protocols decide whether the UDP port must be free too).
+// askLanding asks for the protocols, the port, the password, the address,
+// the site REALITY borrows and the name, in that order (the protocols decide
+// whether the UDP port must be free too).
 // check tells whether a port is free for the given protocols. It returns
 // the password the person typed, or "" for "random" or "keep".
 func askLanding(p *prompter, l *line.Landing, what landingAsk, check func(port int, tcpOnly bool) error) (string, error) {
@@ -105,21 +137,11 @@ func askLanding(p *prompter, l *line.Landing, what landingAsk, check func(port i
 		fmt.Fprintln(p.out, "协议：")
 		fmt.Fprintln(p.out, "  1) VLESS+REALITY（TCP）+ Hysteria2（UDP，同一个端口号）：推荐。游戏走 Hysteria2，UDP 被限速时还有 REALITY")
 		fmt.Fprintln(p.out, "  2) 只开 VLESS+REALITY（TCP）：机房或运营商封 UDP 时用")
-		def := "1"
-		if l.TCPOnly {
-			def = "2"
+		tcpOnly, err := p.askChoice("选择协议", l.TCPOnly)
+		if err != nil {
+			return "", err
 		}
-		for {
-			a, err := p.ask("选择协议", def)
-			if err != nil {
-				return "", err
-			}
-			if a == "1" || a == "2" {
-				l.TCPOnly = a == "2"
-				break
-			}
-			fmt.Fprintln(p.out, "  请输入 1 或 2")
-		}
+		l.TCPOnly = tcpOnly
 	}
 	if what.port {
 		chk := func(n int) error { return check(n, l.TCPOnly) }
@@ -136,25 +158,129 @@ func askLanding(p *prompter, l *line.Landing, what landingAsk, check func(port i
 		}
 		l.Port = n
 	}
+	pw := ""
 	if what.password {
 		hint := "直接回车随机生成"
 		if what.hasPassword {
 			hint = "直接回车保留原来的"
 		}
-		for {
-			a, err := p.ask("密码（8–128 位，英文字母、数字或 . _ ~ -；"+hint+"）", "")
-			if err != nil {
-				return "", err
-			}
+		var err error
+		pw, err = p.askValid("密码（8–128 位，英文字母、数字或 . _ ~ -；"+hint+"）", "", func(a string) error {
 			if a == "" {
-				return "", nil
+				return nil
 			}
-			if err := line.ValidatePassword(a); err != nil {
-				fmt.Fprintln(p.out, "  "+err.Error())
-				continue
-			}
-			return a, nil
+			return line.ValidatePassword(a)
+		})
+		if err != nil {
+			return "", err
 		}
 	}
-	return "", nil
+	if what.addr {
+		a, err := p.askValid("中转和客户端连接这台落地用的地址（IP 或域名；家宽动态 IP 可以填 DDNS 域名）", l.Addr, validAddr)
+		if err != nil {
+			return "", err
+		}
+		l.Addr = normAddr(a)
+	}
+	if what.sni {
+		a, err := p.askValid("伪装的网站（REALITY 借它的 TLS 握手，要支持 TLS 1.3；不懂就直接回车）", l.SNI, func(a string) error {
+			if !line.ValidHostname(normHost(a)) {
+				return errors.New("请输入网站域名，例如 " + line.DefaultSNI)
+			}
+			return nil
+		})
+		if err != nil {
+			return "", err
+		}
+		if a = normHost(a); a != l.SNI {
+			l.SNI, l.Dest = a, net.JoinHostPort(a, "443")
+		}
+	}
+	if what.name {
+		a, err := p.askValid("线路名称（显示在客户端里）", l.Name, line.ValidateName)
+		if err != nil {
+			return "", err
+		}
+		l.Name = a
+	}
+	return pw, nil
+}
+
+// normHost is a host name as typed, made canonical.
+func normHost(h string) string {
+	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(h), "."))
+}
+
+// normAddr is an address as typed (IP or domain), made canonical:
+// IPv6 without brackets, domains in lower case without the final dot.
+func normAddr(a string) string {
+	a = strings.TrimSpace(a)
+	a = strings.TrimSuffix(strings.TrimPrefix(a, "["), "]")
+	return strings.ToLower(strings.TrimSuffix(a, "."))
+}
+
+// validAddr accepts an IP address or a domain name.
+func validAddr(a string) error {
+	if !line.ValidHost(normAddr(a)) {
+		return errors.New("请输入 IP 地址（例如 203.0.113.5）或域名（例如 hk.example.com）")
+	}
+	return nil
+}
+
+// relayAsk says which relay settings to ask for.
+type relayAsk struct {
+	proto, port, addr, publicPort, name bool
+}
+
+// askRelay asks for what the relay forwards, its port, the address and
+// port clients use, and the name. check tells whether a port is free.
+func askRelay(p *prompter, r *relayLine, what relayAsk, check func(port int, tcpOnly bool) error) error {
+	fmt.Fprintln(p.out, "设置中转：直接回车用方括号里的默认值（加 -y 不再询问）")
+	fmt.Fprintln(p.out, "  中转只转发，不解密；密码在落地上设置，客户端用的就是落地的密码")
+	if what.proto {
+		fmt.Fprintln(p.out, "转发哪些协议：")
+		fmt.Fprintln(p.out, "  1) TCP 和 UDP：REALITY + Hysteria2 都能用，推荐")
+		fmt.Fprintln(p.out, "  2) 只转发 TCP：只用 REALITY，中转机房封 UDP 或 UDP 很差时用")
+		tcpOnly, err := p.askChoice("选择", r.TCPOnly)
+		if err != nil {
+			return err
+		}
+		r.TCPOnly = tcpOnly
+	}
+	if what.port {
+		n, err := p.askPort("本机监听的端口（TCP 和 UDP 同号；国内服务器别用 80、443，会查备案）", r.Port, func(n int) error { return check(n, r.TCPOnly) })
+		if err != nil {
+			return err
+		}
+		r.Port = n
+	}
+	if what.addr {
+		a, err := p.askValid("客户端连接这台中转用的地址（IP 或域名；NAT 机填商家给的外部地址）", r.Addr, validAddr)
+		if err != nil {
+			return err
+		}
+		r.Addr = normAddr(a)
+	}
+	if what.publicPort {
+		def := r.PublicPort
+		if def == 0 {
+			def = r.Port
+		}
+		n, err := p.askPort("客户端连接用的端口（NAT 机填映射到外面的端口；不是 NAT 机直接回车）", def, func(int) error { return nil })
+		if err != nil {
+			return err
+		}
+		r.PublicPort = n
+		if n == r.Port {
+			r.PublicPort = 0
+		}
+	}
+	if what.name {
+		a, err := p.askValid("线路名称（显示在客户端里）", r.Name, line.ValidateName)
+		if err != nil {
+			return err
+		}
+		r.Name = a
+	}
+	return nil
 }

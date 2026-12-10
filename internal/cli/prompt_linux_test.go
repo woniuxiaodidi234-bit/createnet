@@ -126,3 +126,93 @@ func TestFreeLandingPort(t *testing.T) {
 		t.Fatal(p)
 	}
 }
+
+func TestAskLandingSiteAndName(t *testing.T) {
+	p, out := testPrompter("not a host\nWWW.Apple.com.\nbad,name\n东京 落地\n")
+	l := line.Landing{Port: 443, SNI: line.DefaultSNI, Dest: line.DefaultSNI + ":443", Name: "vm"}
+	if _, err := askLanding(p, &l, landingAsk{sni: true, name: true}, busy()); err != nil {
+		t.Fatal(err)
+	}
+	if l.SNI != "www.apple.com" || l.Dest != "www.apple.com:443" || l.Name != "东京 落地" {
+		t.Fatalf("%+v", l)
+	}
+	if !strings.Contains(out.String(), "请输入网站域名") || !strings.Contains(out.String(), "逗号") {
+		t.Fatalf("output %q", out.String())
+	}
+
+	// Enter keeps the site and its --dest.
+	p, _ = testPrompter("\n\n")
+	l = line.Landing{SNI: "www.apple.com", Dest: "203.0.113.9:443", Name: "vm"}
+	if _, err := askLanding(p, &l, landingAsk{sni: true, name: true}, busy()); err != nil || l.Dest != "203.0.113.9:443" || l.Name != "vm" {
+		t.Fatalf("Enter: %+v %v", l, err)
+	}
+}
+
+func TestAskRelay(t *testing.T) {
+	all := relayAsk{proto: true, port: true, addr: true, publicPort: true, name: true}
+
+	// All defaults.
+	p, out := testPrompter("\n\n\n\n\n")
+	r := relayLine{Port: 34567, Addr: "198.51.100.7", Name: "jp 经 hk"}
+	if err := askRelay(p, &r, all, busy()); err != nil {
+		t.Fatal(err)
+	}
+	if r.TCPOnly || r.Port != 34567 || r.Addr != "198.51.100.7" || r.PublicPort != 0 || r.Name != "jp 经 hk" {
+		t.Fatalf("defaults: %+v", r)
+	}
+	if !strings.Contains(out.String(), "密码在落地上设置") {
+		t.Fatalf("output %q", out.String())
+	}
+
+	// A NAT machine: TCP only, a taken port refused, external address and port.
+	p, out = testPrompter("2\n443\n20001\nnat.example.com\n41001\n港 NAT\n")
+	r = relayLine{Port: 34567, Name: "x"}
+	if err := askRelay(p, &r, all, busy(443)); err != nil {
+		t.Fatal(err)
+	}
+	if !r.TCPOnly || r.Port != 20001 || r.Addr != "nat.example.com" || r.PublicPort != 41001 || r.Name != "港 NAT" {
+		t.Fatalf("NAT: %+v", r)
+	}
+	if !strings.Contains(out.String(), "443 端口已被占用") {
+		t.Fatalf("output %q", out.String())
+	}
+
+	// No address detected: Enter is not accepted.
+	p, out = testPrompter("\n203.0.113.5\n")
+	r = relayLine{Port: 34567, Name: "x"}
+	if err := askRelay(p, &r, relayAsk{addr: true}, busy()); err != nil || r.Addr != "203.0.113.5" {
+		t.Fatalf("addr: %+v %v", r, err)
+	}
+	if !strings.Contains(out.String(), "请输入 IP 地址（例如") {
+		t.Fatalf("output %q", out.String())
+	}
+}
+
+func TestAddr(t *testing.T) {
+	for in, want := range map[string]string{
+		" 203.0.113.5 ":      "203.0.113.5",
+		"[2001:db8::1]":      "2001:db8::1",
+		"HK.Example.COM.":    "hk.example.com",
+		"ddns-1.example.net": "ddns-1.example.net",
+	} {
+		if got := normAddr(in); got != want || validAddr(in) != nil {
+			t.Errorf("normAddr(%q) = %q, valid %v", in, got, validAddr(in))
+		}
+	}
+	for _, bad := range []string{"", "a b.com", "http://x.com", "1.2.3.4:443", "fe80::1%eth0"} {
+		if validAddr(bad) == nil {
+			t.Errorf("validAddr(%q) accepted", bad)
+		}
+	}
+
+	// The landing asks for its address: a domain (DDNS) or an IP.
+	p, _ := testPrompter("not valid!\nHome.DDNS.example.\n")
+	l := line.Landing{Addr: "203.0.113.5"}
+	if _, err := askLanding(p, &l, landingAsk{addr: true}, busy()); err != nil || l.Addr != "home.ddns.example" {
+		t.Fatalf("landing addr: %q %v", l.Addr, err)
+	}
+	p, _ = testPrompter("\n")
+	if _, err := askLanding(p, &l, landingAsk{addr: true}, busy()); err != nil || l.Addr != "home.ddns.example" {
+		t.Fatalf("Enter keeps: %q %v", l.Addr, err)
+	}
+}

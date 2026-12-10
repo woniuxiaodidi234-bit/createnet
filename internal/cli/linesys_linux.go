@@ -205,7 +205,7 @@ func (st *lineState) wantedPorts() []fwRule {
 		add(l.Port, !l.TCPOnly)
 	}
 	for _, r := range st.Relays {
-		add(r.Port, r.Landing.HasHY2())
+		add(r.Port, r.rule().UDP)
 	}
 	return want
 }

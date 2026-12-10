@@ -1,0 +1,4 @@
+# Build output of scripts/build-release.sh
+/dist/
+# Hub data directory of local runs (go run ./cmd/nettest hub --data ./data)
+/data/

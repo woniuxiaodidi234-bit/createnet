@@ -1,0 +1,75 @@
+name: ci
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch cancels the run it supersedes.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  test:
+    # Branches of this repository are already built on push; pull requests
+    # only add a run when they come from a fork.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: vet
+        run: |
+          go vet ./...
+          GOOS=windows go vet ./...
+          GOOS=darwin go vet ./...
+      - name: test
+        run: go test ./...
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write # only used by the release step on v* tags
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # git describe needs the tags
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: cross-compile
+        env:
+          # A v* tag is a release of this repository: it gets a line.sh
+          # that downloads from here (docs/07 section 3).
+          RELEASE_REPO: ${{ startsWith(github.ref, 'refs/tags/v') && github.repository || '' }}
+        run: ./scripts/build-release.sh
+      - name: release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url="https://github.com/$GITHUB_REPOSITORY/releases/latest/download/line.sh"
+          {
+            echo "新服务器一条命令搭线路（Debian、Ubuntu 等 Linux，用 root 执行）："
+            echo
+            echo '```bash'
+            echo "# 落地机：装 sing-box，最后输出线路码"
+            echo "curl -fsSL '$url' | sudo sh -s -- landing"
+            echo "# 中转机：把线路码换成落地机输出的那一串"
+            echo "curl -fsSL '$url' | sudo sh -s -- relay 线路码"
+            echo '```'
+            echo
+            echo "汇总端用 nettest-hub-linux-amd64.tar.gz（ARM 服务器用 arm64），各平台探针是 nettest-probe-*，校验值在 SHA256SUMS。说明见 README。"
+          } >"$RUNNER_TEMP/notes.md"
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"

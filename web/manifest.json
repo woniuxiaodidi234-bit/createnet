@@ -1,0 +1,16 @@
+{
+  "name": "nettest 中转线路测评",
+  "short_name": "nettest",
+  "description": "测量候选中转，估算本地到落地的延迟、丢包和高峰稳定性",
+  "lang": "zh-CN",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f9f9f9",
+  "theme_color": "#257de0",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" },
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

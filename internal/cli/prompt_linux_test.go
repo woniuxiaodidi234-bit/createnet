@@ -62,12 +62,12 @@ func TestAskLanding(t *testing.T) {
 
 	// 443 is taken (nginx): 8443 is offered and taken with Enter. Bad
 	// answers are asked again.
-	p, out := testPrompter("3\n2\n\n")
+	p, out := testPrompter("3\n0\n\n")
 	l = line.Landing{Port: 443}
 	if _, err := askLanding(p, &l, landingAsk{proto: true, port: true}, busy(443)); err != nil || l.Port != 8443 || !l.TCPOnly {
 		t.Fatalf("busy 443: %+v %v", l, err)
 	}
-	if !strings.Contains(out.String(), "请输入 1 或 2") || !strings.Contains(out.String(), "建议用 8443") {
+	if !strings.Contains(out.String(), "请输入 1–1 之间的编号") || !strings.Contains(out.String(), "建议用 8443") {
 		t.Fatalf("output %q", out.String())
 	}
 
@@ -85,7 +85,7 @@ func TestAskLanding(t *testing.T) {
 	}
 
 	// UDP 443 taken: fine for REALITY only, not for both.
-	p, _ = testPrompter("2\n\n")
+	p, _ = testPrompter("0\n\n")
 	l = line.Landing{Port: 443}
 	if _, err := askLanding(p, &l, landingAsk{proto: true, port: true}, busy(-443)); err != nil || l.Port != 443 {
 		t.Fatalf("UDP busy, TCP only: %+v %v", l, err)
@@ -220,15 +220,16 @@ func TestAddr(t *testing.T) {
 func TestAskLandingExtras(t *testing.T) {
 	// Pick TUIC and Trojan (bad answers asked again); TUIC's suggested port
 	// skips the taken 444; Trojan's port is typed and must not clash.
-	p, out := testPrompter("\n" + "9\n1 5\n" + "\n" + "\n" + "443\n8447\n")
+	// One list: 1) Hysteria2, 2) TUIC ... 6) Trojan, 7) Socks5.
+	p, out := testPrompter("9\n1 2 6\n" + "\n" + "\n" + "443\n8447\n")
 	l := line.Landing{Port: 443}
 	if _, err := askLanding(p, &l, landingAsk{proto: true, extras: true, port: true, extraPorts: true}, busy(444)); err != nil {
 		t.Fatal(err)
 	}
-	if len(l.Extras) != 2 || l.Extras[0] != (line.Extra{Proto: line.ProtoTUIC, Port: 445}) || l.Extras[1] != (line.Extra{Proto: line.ProtoTrojan, Port: 8447}) {
+	if l.TCPOnly || len(l.Extras) != 2 || l.Extras[0] != (line.Extra{Proto: line.ProtoTUIC, Port: 445}) || l.Extras[1] != (line.Extra{Proto: line.ProtoTrojan, Port: 8447}) {
 		t.Fatalf("extras %+v", l.Extras)
 	}
-	for _, want := range []string{"请输入 1–6 之间的编号", "443 端口已经给 VLESS+REALITY 用了"} {
+	for _, want := range []string{"请输入 1–7 之间的编号", "REALITY（TCP）总是开着", "443 端口已经给 VLESS+REALITY 用了"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output lacks %q: %q", want, out.String())
 		}
@@ -298,5 +299,21 @@ func TestAskRelayModeAndExtras(t *testing.T) {
 	}
 	if e := r.endpoint(); e.HasHY2() || len(e.Extras) != 1 || e.Extras[0].Port != 30001 || e.Validate() != nil {
 		t.Fatalf("endpoint %+v %v", e, e.Validate())
+	}
+}
+
+func TestAskLandingProtocolList(t *testing.T) {
+	// Without Hysteria2, with SS: REALITY only plus SS; Enter keeps both.
+	p, out := testPrompter("3\n")
+	l := line.Landing{Port: 443}
+	if _, err := askLanding(p, &l, landingAsk{proto: true, extras: true}, busy()); err != nil || !l.TCPOnly || len(l.Extras) != 1 || l.Extras[0].Proto != line.ProtoSS {
+		t.Fatalf("%+v %v", l, err)
+	}
+	if !strings.Contains(out.String(), "[1]: ") || !strings.Contains(out.String(), "0 = 只开 REALITY") {
+		t.Fatalf("output %q", out.String())
+	}
+	p, out = testPrompter("\n")
+	if _, err := askLanding(p, &l, landingAsk{proto: true, extras: true}, busy()); err != nil || !l.TCPOnly || len(l.Extras) != 1 || !strings.Contains(out.String(), "[3]: ") {
+		t.Fatalf("keep: %+v %v %q", l, err, out.String())
 	}
 }

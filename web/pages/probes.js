@@ -127,7 +127,7 @@ function LineCard({ hub }) {
     ${d && html`
       ${d.warnings.map((w) => html`<${Notice}>${w}<//>`)}
       <h3 style="margin: 8px 0">1. 落地机</h3>
-      <p class="hint">用 root 执行。会下载 sing-box 并校验 SHA-256：TCP 端口跑 VLESS + REALITY，同号的 UDP 端口跑 Hysteria2，开启 BBR，最后输出<b>线路码</b>。还可以加开老脚本里的协议（TUIC、Shadowsocks 2022、VMess-WS、VLESS-WS-TLS、Trojan、Socks5），每个一个端口。在终端里运行时会依次询问协议、其他协议、端口、密码和地址（IP 或域名）（直接回车用默认值，443 被占用时建议空闲端口）；也可以用参数：--port 端口、--proto reality 只开 TCP、--extra tuic,ss,trojan 其他协议（all 全部）、--password 密码、--sni 伪装的网站（默认 www.microsoft.com），加 -y 不询问。</p>
+      <p class="hint">用 root 执行。会下载 sing-box 并校验 SHA-256：TCP 端口跑 VLESS + REALITY，同号的 UDP 端口跑 Hysteria2，开启 BBR，最后输出<b>线路码</b>。还可以加开老脚本里的协议（TUIC、Shadowsocks 2022、VMess-WS、VLESS-WS-TLS、Trojan、Socks5），每个一个端口。在终端里运行时会依次询问协议（一个列表里多选）、端口、密码和地址（IP 或域名）（直接回车用默认值，443 被占用时建议空闲端口）；也可以用参数：--port 端口、--proto reality 只开 TCP、--extra tuic,ss,trojan 其他协议（all 全部）、--password 密码、--sni 伪装的网站（默认 www.microsoft.com），加 -y 不询问。</p>
       <${Code} text=${d.landing} />
       ${d.release_landing && html`<p class="hint">或者直接从 GitHub 下载（<a href=${d.release} target="_blank" rel="noopener">${d.release.replace('https://', '')}</a>，汇总端关机也能用；国内机器连 GitHub 可能很慢）：</p>
         <${Code} text=${d.release_landing} />`}

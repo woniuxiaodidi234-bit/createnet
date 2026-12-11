@@ -212,22 +212,28 @@ func keepExtras(old []line.Extra, protos []string) []line.Extra {
 // password the person typed, or "" for "random" or "keep".
 func askLanding(p *prompter, l *line.Landing, what landingAsk, check netCheck) (string, error) {
 	fmt.Fprintln(p.out, "设置落地：直接回车用方括号里的默认值（加 -y 不再询问）")
-	if what.proto {
-		fmt.Fprintln(p.out, "主协议（老脚本里的 VMess、VLESS、Trojan、Shadowsocks、Socks 和 TUIC 在下一步选）：")
-		fmt.Fprintln(p.out, "  1) VLESS+REALITY（TCP）+ Hysteria2（UDP，同一个端口号）：推荐。游戏走 Hysteria2，UDP 被限速时还有 REALITY")
-		fmt.Fprintln(p.out, "  2) 只开 VLESS+REALITY（TCP）：机房或运营商封 UDP 时用")
-		tcpOnly, err := p.askChoice("选择协议", l.TCPOnly)
-		if err != nil {
-			return "", err
+	if what.proto || what.extras {
+		// One list: Hysteria2 (on REALITY's port number) and the extra
+		// protocols. REALITY itself is always on: the line is built on it.
+		type choice struct {
+			proto, text string
+			on          bool
 		}
-		l.TCPOnly = tcpOnly
-	}
-	if what.extras {
-		fmt.Fprintln(p.out, "其他协议（老 v2ray、GOST 脚本里的那些；可多选，每个用自己的端口；客户端里每个协议是一个节点，用哪个你自己选）：")
+		var cs []choice
+		if what.proto {
+			cs = append(cs, choice{"hysteria2", "Hysteria2（UDP，和 REALITY 同一个端口号）：推荐，适合游戏；UDP 被限速时还有 REALITY", !l.TCPOnly})
+		}
+		if what.extras {
+			for _, info := range line.ExtraInfos {
+				on := slices.ContainsFunc(l.Extras, func(x line.Extra) bool { return x.Proto == info.Proto })
+				cs = append(cs, choice{info.Proto, info.Title + "：" + info.Desc, on})
+			}
+		}
+		fmt.Fprintln(p.out, "协议：VLESS+REALITY（TCP）总是开着，它是线路的基础；下面的可以多选，每个协议在客户端里是一个节点，用哪个你自己选")
 		var def []string
-		for i, info := range line.ExtraInfos {
-			fmt.Fprintf(p.out, "  %d) %s：%s\n", i+1, info.Title, info.Desc)
-			if slices.ContainsFunc(l.Extras, func(x line.Extra) bool { return x.Proto == info.Proto }) {
+		for i, c := range cs {
+			fmt.Fprintf(p.out, "  %d) %s\n", i+1, c.text)
+			if c.on {
 				def = append(def, strconv.Itoa(i+1))
 			}
 		}
@@ -236,18 +242,32 @@ func askLanding(p *prompter, l *line.Landing, what landingAsk, check netCheck) (
 			d = "0"
 		}
 		var picked []int
-		if _, err := p.askValid("输入编号，多个用空格或逗号分开（0 = 都不开）", d, func(a string) error {
+		none := "0 = 列出的都不开"
+		if what.proto {
+			none = "0 = 只开 REALITY"
+		}
+		if _, err := p.askValid("输入编号，多个用空格或逗号分开（"+none+"）", d, func(a string) error {
 			var err error
-			picked, err = parseChoices(a, len(line.ExtraInfos))
+			picked, err = parseChoices(a, len(cs))
 			return err
 		}); err != nil {
 			return "", err
 		}
 		var protos []string
+		hy2 := false
 		for _, k := range picked {
-			protos = append(protos, line.ExtraInfos[k-1].Proto)
+			if c := cs[k-1]; c.proto == "hysteria2" {
+				hy2 = true
+			} else {
+				protos = append(protos, c.proto)
+			}
 		}
-		l.Extras = keepExtras(l.Extras, protos)
+		if what.proto {
+			l.TCPOnly = !hy2
+		}
+		if what.extras {
+			l.Extras = keepExtras(l.Extras, protos)
+		}
 	}
 	if what.port {
 		chk := func(n int) error { return check(n, true, !l.TCPOnly) }

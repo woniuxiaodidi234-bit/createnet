@@ -71,6 +71,15 @@ func DownloadSingBox(ctx context.Context, arch, dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	path, err := downloadFile(ctx, url, filepath.Join(dir, file))
+	if err != nil {
+		return "", fmt.Errorf("下载 sing-box 失败: %w（可以先在别处下载 %s，传到这台机器上，再用 --sing-box 文件路径 安装）", err, url)
+	}
+	return path, nil
+}
+
+// downloadFile saves url to path (at most maxTarball bytes).
+func downloadFile(ctx context.Context, url, path string) (string, error) {
 	client := &http.Client{Transport: &http.Transport{
 		Proxy:                 http.ProxyFromEnvironment,
 		DialContext:           (&net.Dialer{Timeout: 15 * time.Second}).DialContext,
@@ -85,13 +94,12 @@ func DownloadSingBox(ctx context.Context, arch, dir string) (string, error) {
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("下载 sing-box 失败: %w（可以先在别处下载 %s，传到这台机器上，再用 --sing-box 文件路径 安装）", err, url)
+		return "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("下载 sing-box 失败: %s 返回 %s", url, resp.Status)
+		return "", fmt.Errorf("%s 返回 %s", url, resp.Status)
 	}
-	path := filepath.Join(dir, file)
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
 		return "", err
@@ -105,9 +113,23 @@ func DownloadSingBox(ctx context.Context, arch, dir string) (string, error) {
 	}
 	if err != nil {
 		os.Remove(path)
-		return "", fmt.Errorf("下载 sing-box 失败: %w", err)
+		return "", err
 	}
 	return path, nil
+}
+
+// checkSum reports an error unless the file at path has SHA-256 want;
+// it leaves f at the start.
+func checkSum(f *os.File, file, want string) error {
+	h := sha256.New()
+	if _, err := io.Copy(h, io.LimitReader(f, maxTarball)); err != nil {
+		return err
+	}
+	if got := hex.EncodeToString(h.Sum(nil)); got != want {
+		return fmt.Errorf("%s 的 SHA-256 不对（应为 %s 的 %s，实际 %s），文件可能被篡改或下载不完整", filepath.Base(f.Name()), file, want, got)
+	}
+	_, err := f.Seek(0, io.SeekStart)
+	return err
 }
 
 // InstallSingBox checks a release tarball against the pinned SHA-256 of
@@ -123,14 +145,7 @@ func InstallSingBox(tarball, arch, dst string) error {
 		return err
 	}
 	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, io.LimitReader(f, maxTarball)); err != nil {
-		return err
-	}
-	if got := hex.EncodeToString(h.Sum(nil)); got != a.SHA256 {
-		return fmt.Errorf("%s 的 SHA-256 不对（应为 %s 的 %s，实际 %s），文件可能被篡改或下载不完整", filepath.Base(tarball), a.File, a.SHA256, got)
-	}
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
+	if err := checkSum(f, a.File, a.SHA256); err != nil {
 		return err
 	}
 	return extractProgram(f, "sing-box", dst)

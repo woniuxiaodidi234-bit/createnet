@@ -54,13 +54,14 @@ func TestLineEndpoints(t *testing.T) {
 	th.mustAdmin("GET", "/api/line?hub=http://1.2.3.4:9480/", nil, &info)
 	if info.Hub != "http://1.2.3.4:9480" || info.Pin != "" ||
 		info.Landing != "curl -fsSL 'http://1.2.3.4:9480/line.sh' | sudo sh -s -- landing" ||
-		info.Relay != "curl -fsSL 'http://1.2.3.4:9480/line.sh' | sudo sh -s -- relay <线路码>" {
+		info.Relay != "curl -fsSL 'http://1.2.3.4:9480/line.sh' | sudo sh -s -- relay <线路码>" ||
+		info.Gost != "curl -fsSL 'http://1.2.3.4:9480/line.sh' | sudo sh -s -- gost" {
 		t.Errorf("info %+v", info)
 	}
 	if len(info.Warnings) != 1 || !strings.Contains(info.Warnings[0], "nettest-probe-linux-amd64") || strings.Contains(info.Warnings[0], "mipsle") {
 		t.Errorf("warnings %v", info.Warnings)
 	}
-	if info.Release != "" || info.ReleaseLanding != "" || info.ReleaseRelay != "" {
+	if info.Release != "" || info.ReleaseLanding != "" || info.ReleaseRelay != "" || info.ReleaseGost != "" {
 		t.Errorf("release commands without a release build: %+v", info)
 	}
 	// A release build also shows its GitHub line.sh, which needs no hub.
@@ -69,7 +70,8 @@ func TestLineEndpoints(t *testing.T) {
 	th.mustAdmin("GET", "/api/line?hub=http://1.2.3.4:9480/", nil, &info)
 	if info.Release != "https://github.com/o/r" ||
 		info.ReleaseLanding != "curl -fsSL 'https://github.com/o/r/releases/latest/download/line.sh' | sudo sh -s -- landing" ||
-		info.ReleaseRelay != "curl -fsSL 'https://github.com/o/r/releases/latest/download/line.sh' | sudo sh -s -- relay <线路码>" {
+		info.ReleaseRelay != "curl -fsSL 'https://github.com/o/r/releases/latest/download/line.sh' | sudo sh -s -- relay <线路码>" ||
+		info.ReleaseGost != "curl -fsSL 'https://github.com/o/r/releases/latest/download/line.sh' | sudo sh -s -- gost" {
 		t.Errorf("release info %+v", info)
 	}
 	version.Repo = ""

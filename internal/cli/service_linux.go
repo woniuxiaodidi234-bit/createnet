@@ -300,7 +300,9 @@ func startDetached(s service) error {
 		return err
 	}
 	pid := cmd.Process.Pid
-	_ = cmd.Process.Release()
+	// Reap it if it ends while this program still runs (the gost menu
+	// restarts services many times), so no zombie stays behind.
+	go func() { _ = cmd.Wait() }()
 	time.Sleep(time.Second)
 	if syscall.Kill(pid, 0) != nil {
 		return fmt.Errorf("启动后很快退出了，请查看日志 %s", s.Log)

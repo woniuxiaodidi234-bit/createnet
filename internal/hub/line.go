@@ -55,6 +55,7 @@ type lineInfo struct {
 	Pin      string   `json:"pin"`
 	Landing  string   `json:"landing"`
 	Relay    string   `json:"relay"`
+	Gost     string   `json:"gost"` // the GOST menu (docs/07 section 12)
 	Warnings []string `json:"warnings"`
 	// Release is the GitHub repository whose release this hub is, and
 	// ReleaseLanding and ReleaseRelay the commands with that release's
@@ -62,6 +63,7 @@ type lineInfo struct {
 	Release        string `json:"release"`
 	ReleaseLanding string `json:"release_landing"`
 	ReleaseRelay   string `json:"release_relay"`
+	ReleaseGost    string `json:"release_gost"`
 }
 
 // apiLine returns the commands of the line set-up for the web UI.
@@ -80,10 +82,12 @@ func (h *Hub) apiLine(r *http.Request) (any, error) {
 	}
 	info.Landing = line.OneLiner(hub+"/line.sh", info.Pin, "landing")
 	info.Relay = line.OneLiner(hub+"/line.sh", info.Pin, "relay <线路码>")
+	info.Gost = line.OneLiner(hub+"/line.sh", info.Pin, "gost")
 	if version.Repo != "" {
 		info.Release = "https://github.com/" + version.Repo
 		info.ReleaseLanding = line.OneLiner(line.ReleaseURL(version.Repo), "", "landing")
 		info.ReleaseRelay = line.OneLiner(line.ReleaseURL(version.Repo), "", "relay <线路码>")
+		info.ReleaseGost = line.OneLiner(line.ReleaseURL(version.Repo), "", "gost")
 	}
 	var missing []string
 	for _, f := range h.distFiles() {

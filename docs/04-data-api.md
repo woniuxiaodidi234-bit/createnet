@@ -214,7 +214,7 @@ Webhook 模板里可以用的占位符有：`{{title}}`、`{{message}}`、`{{kin
 | `GET /api/settings` · `PUT /api/settings` | 设置项 |
 | `GET /api/alerts?limit=` · `POST /api/alerts/test` | 告警记录 `{alerts:[...], abnormal: 当前异常的候选数}`；发一条测试告警，请求里可以带 `{"webhook":{...}}` 用还没保存的配置试发，返回 `{ok, error, alert}` |
 | `GET /api/ipinfo/{ip}` | 查询 IP 的 ASN 信息 |
-| `GET /api/line?hub=<界面里填写的汇总端地址>` | 搭建线路的命令：`{hub, pin, landing, relay, warnings}`。`landing`、`relay` 是 `curl -fsSL -k --pinnedpubkey '<指纹>' '<hub>/line.sh' \| sudo sh -s -- landing`（中转的参数是 `relay <线路码>`，由用户替换）；汇总端地址是 http:// 时不带指纹。`warnings` 列出缺少的 Linux 探针安装包（mipsle 除外：路由器不做落地和中转）。汇总端是 GitHub 发布版时（编译时写入了 `version.Repo`），还有 `release`（仓库地址）、`release_landing`、`release_relay`（用 GitHub 发布的 `line.sh`、不经过汇总端的同样两条命令），否则这三项是空字符串。`hub` 的规则同 `/install` |
+| `GET /api/line?hub=<界面里填写的汇总端地址>` | 搭建线路的命令：`{hub, pin, landing, relay, gost, warnings}`。`landing`、`relay`、`gost`（GOST 菜单，docs/07 第 12 节）是 `curl -fsSL -k --pinnedpubkey '<指纹>' '<hub>/line.sh' \| sudo sh -s -- landing`（中转的参数是 `relay <线路码>`，由用户替换）；汇总端地址是 http:// 时不带指纹。`warnings` 列出缺少的 Linux 探针安装包（mipsle 除外：路由器不做落地和中转）。汇总端是 GitHub 发布版时（编译时写入了 `version.Repo`），还有 `release`（仓库地址）、`release_landing`、`release_relay`、`release_gost`（用 GitHub 发布的 `line.sh`、不经过汇总端的同样三条命令），否则这四项是空字符串。`hub` 的规则同 `/install` |
 
 ### 3.3 探针接口（`Authorization: Bearer <探针令牌>`）
 

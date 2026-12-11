@@ -213,6 +213,7 @@ func (st *lineState) wantedPorts() []fwRule {
 	for _, r := range st.Relays {
 		addAll(r.listeners())
 	}
+	addAll(gostListeners())
 	return want
 }
 

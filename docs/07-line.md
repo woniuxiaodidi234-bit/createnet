@@ -11,6 +11,8 @@
 - **中转**：默认用 `nettest-probe` 自带的用户态转发服务，把每个端口的 TCP 和 UDP 原样转给落地。也可以选 iptables 内核转发（和老 natcfg 脚本一样），或者 GOST 式的 ws、wss、tls、quic 隧道（第 2 节）。中转上没有密钥，解不开客户端的流量。
 - **电脑**：Windows 和 macOS 都用 Clash Verge Rev（mihomo 内核），打开虚拟网卡（TUN）模式。走哪条线路、用哪个协议、全局还是绕过国内，都由用户在客户端里选，配置不替用户做决定（第 5 节）。
 
+另外有一个独立的 **GOST 菜单**（`line gost`，第 12 节）：和 Multi-EasyGost 的 `gost.sh` 一样的中文菜单，用真正的 GOST v2 程序做 tls/ws/wss 加密隧道、解密、ss/socks5/http 代理、多落地均衡负载、CDN 自选节点、证书和定时重启，配置文件和那个脚本通用，适合继续用以前那套"中转加密 → 落地解密"的做法，也能接到上面 `line landing` 建的节点上。
+
 测量部分不变：探针不碰业务流量；线路的延迟、丢包和高峰表现仍由中转、落地上的探针实测（A 级）。
 
 ## 1. 协议选择
@@ -211,6 +213,7 @@ curl -fsSL -k --pinnedpubkey 'sha256//…' 'https://汇总端:9480/line.sh' | su
 - `line status`：落地服务是否在运行、sing-box 版本、每个协议的 TCP 和 UDP 端口是否在监听；中转用到的服务（转发、iptables、隧道）的状态，每条中转线路的方式、每个端口转到哪里、`forward` 方式的规则是否还在、到落地的 TCP 连接耗时。
 - `line uninstall [--port 端口]`：`--port` 只删一条中转线路（按主端口）。不带参数时删除本机的全部线路：中转线路的转发规则、iptables 规则和隧道服务、落地服务、sing-box 程序、内核参数文件、`/etc/nettest/line`，并关掉本工具在防火墙里打开的端口。手动添加的转发规则不受影响。
 - `line nat-run`：iptables 方式的服务调用的命令，前台运行（第 2 节）。
+- `line gost`：GOST 菜单（第 12 节）；`line gost start|restart|stop|list|renew` 不打开菜单，直接执行。`line status` 也显示 gost 的版本、状态和配置条数。
 - `forward add <本地端口> <目标主机:端口> [--tcp|--udp]`、`forward del <本地端口>`、`forward list`、`forward run`：通用的端口转发（不加密）。
 
 ### 3.4 让探针测全程
@@ -289,13 +292,14 @@ nettest-probe forward add 23457 落地地址:9481
 | `/usr/local/lib/nettest/sing-box` | sing-box 程序 |
 | `/etc/nettest/forward.json` | 转发规则 |
 | `/etc/sysctl.d/90-nettest-line.conf` | 内核参数 |
+| `/usr/bin/gost`、`/etc/gost/rawconf`、`/etc/gost/config.json`、`/root/gost_cert/` 等 | GOST 菜单的文件，和 Multi-EasyGost 相同，见第 12.4 节 |
 | `/var/log/nettest-landing.log`、`nettest-forward.log`、`nettest-relay-nat.log`、`nettest-relay-tunnel.log` | 没有 systemd 时的日志；有 systemd 时用 `journalctl -u 服务名`（`nettest-landing`、`nettest-forward`、`nettest-relay-nat`、`nettest-relay-tunnel`） |
 
 汇总端不保存任何线路密钥，线路码和客户端配置只在落地机、中转机上。
 
 ## 8. 安全要点
 
-- sing-box 只下载程序里固定的版本，SHA-256 不对就拒绝安装（文件可能被篡改或不完整）。下载走系统的 HTTP 代理设置，最长 10 分钟，最大 100 MB。
+- sing-box 和 GOST 只下载程序里固定的版本，SHA-256 不对就拒绝安装（文件可能被篡改或不完整）。下载走系统的 HTTP 代理设置，最长 10 分钟，最大 100 MB。
 - 汇总端的 `/line.sh` 下载 `nettest-probe` 时用汇总端的公钥指纹校验；GitHub 发布的 `line.sh` 核对脚本里写着的 SHA-256，不一致就丢弃，不会运行。脚本本身通过 HTTPS 从 GitHub 下载，信任 GitHub 的证书。
 - 客户端固定 Hysteria2 证书的指纹：指纹不对时连接被拒绝（已实测）。
 - 其他协议（第 1.1 节）和隧道方式（第 2 节）的隐蔽性不如默认的 REALITY、Hysteria2 加直接转发；Socks5 是明文，只在落地上直连、只建议测试用。不需要的协议不要开：每多开一个端口，就多一个能被扫描到的服务。
@@ -318,6 +322,8 @@ nettest-probe forward add 23457 落地地址:9481
 
 - 其他协议和转发方式（2026-12）：单元测试覆盖协议列表解析、端口冲突、线路码带协议的编解码、每种协议的分享链接和 Clash 节点、sing-box 入站、经中转后的端口和"只转发 TCP"、隧道配置、iptables 规则脚本（链、DNAT、MASQUERADE、FORWARD 放行）和域名解析失败时沿用旧地址、询问其他协议和转发方式。容器里用三个网络命名空间（电脑、中转所在的主机、落地）实测：`landing --extra all` 后，直连落地的 8 个节点，以及经过中转的 6 种方式 × 7 个协议（Socks5 不经过中转），用 mihomo 1.19.34 访问 TCP 服务和 UDP 回显（10/10）全部通过；iptables 方式下中转上没有程序监听这些端口，只能是内核 DNAT 转过去的；同一条线路依次换成 iptables、ws、wss、tls、quic、forward，换方式时旧服务的规则被清掉；交互式选协议和端口；落地减掉协议后中转重新 relay 只转发剩下的；`uninstall --port` 删掉隧道服务和配置，完整卸载后 iptables 里没有 NETTEST 链。
 
+- GOST 菜单（2026-12）：单元测试覆盖 rawconf 的读写（读不懂的行原样保留，编号和文件一致）、每种方法生成的 GOST 节点（和 `gost.sh` 写出的一一对照）、config.json 的结构、输入校验、菜单每个功能的问题（端口被占用时重新询问、开了证书校验时必须填域名、均衡负载的落地列表）、自签名证书和自定义证书的选择、防火墙端口，以及 Cloudflare DNS API（假服务器，Global API Key 和 API 令牌两种认证）。ACME 用 Let's Encrypt 的测试服务器 pebble 实测：http-01 和 dns-01（pebble-challtestsrv）都签出了证书（`NETTEST_ACME_DIR` 等环境变量打开这个测试，见 `internal/line/acme_test.go`）。容器里用四个网络命名空间（电脑、zz1、zz2、落地）和真正的 GOST 2.12.0 实测，客户端是 mihomo 1.19.34 的 ss 节点，TCP 和 UDP 回显（10/10）全部通过：用户的 1 级环回做法（zz1 加密 → 落地解密到 127.0.0.1 的 ss）tls/ws/wss，2 级中转（zz1 加密 → zz2 解密转给落地）tls/ws/wss，不加密转发，均衡负载 round/random/fifo（tls 和不加密），CDN（不加密、ws、wss），6 种 ss 加密（流加密也能走 UDP），socks5（UDP 也通），http；开证书校验时，CA 签的证书能连，自签名证书和 GOST 内置证书都被拒绝；GOST 2.12.0 和 Multi-EasyGost 装的 2.11.2 互相对接（tls/ws/wss，两个方向）都通过。菜单本身用 `script` 提供终端实测：离线安装、新增 ss/解密/加密三条配置后经过本机的环回链路连通、端口重复和被占用时重新询问、删除、重启、停止、启动、更新、证书菜单、没有 crontab 时的提示、卸载后不留文件。
+
 注意：环境变量 `NO_PROXY` 包含 127.0.0.1 时，`curl --socks5` 对这个地址也会直连、不经过代理，测出的是假结果；要加 `--noproxy ''`。
 
 ## 10. 限制
@@ -326,7 +332,8 @@ nettest-probe forward add 23457 落地地址:9481
 - 不做 NaiveProxy 这类需要域名和正式证书的协议；Trojan、VLESS-WS-TLS、TUIC 用自签名证书（第 1.1 节）。
 - iptables 方式只支持 IPv4 的落地；NAT 机上其他协议的端口要映射成同号。
 - 搭线路只支持 Linux 服务器。
-- sing-box 的版本写死在程序里，升级要发新版 nettest（改 `internal/line/singbox.go` 里的版本号和四个 SHA-256）。
+- sing-box 和 GOST 的版本写死在程序里，升级要发新版 nettest（改 `internal/line/singbox.go`、`internal/line/gost.go` 里的版本号和四个 SHA-256）。
+- GOST 菜单只管 GOST 自己的配置，不生成客户端配置文件；ss、socks5、http 代理要在客户端里手动填（菜单会打印参数）。
 
 ## 11. 旧脚本的问题（为什么不沿用）
 
@@ -336,5 +343,92 @@ nettest-probe forward add 23457 落地地址:9481
 | v2ray666.com 的脚本 | 地址已经 404 |
 | arloor 的 natcfg.sh（iptables 转发） | 会清空整条 nat 链，Docker 等其他规则一起被删；把 FORWARD 设成 ACCEPT；通过 http:// 下载，可能被篡改；只转发，不加密。现在的 `--mode iptables` 只用自己的链，见第 2 节 |
 | GOST 2.10.1 | 2020 年的版本；在 REALITY、Hysteria2 外面再套 GOST 加密会变成 TLS 套 TLS，反而更容易被识别（第 1 节）。想要隧道的可以用 `--mode ws/wss/tls/quic`，由 sing-box 实现 |
+| KANIKIG 的 Multi-EasyGost（gost.sh） | 用户一直在用的脚本，现在由 `line gost` 提供同样的菜单（第 12 节）。它的问题：下载 GOST 和脚本时用 `wget --no-check-certificate`，不校验证书也不核对 SHA-256；定时重启写进 `/etc/crontab` 的格式（`0 0 */6 * * ? *`）cron 不认，实际不会执行；ss 只开 TCP；没有自定义证书时解密端用 GOST 内置证书，证书上写着 GOST，容易被认出来；配置目录 `chmod 777`；选错一项就直接退出 |
 | docker-compose 1.26 | Compose v1 已经停止维护（现在是 `docker compose`）；搭线路也用不到 Docker |
 | `service networking restart`"清缓存" | 不会清任何缓存；在 Debian 上还可能让 SSH 断开 |
+
+## 12. GOST 菜单：`line gost`（和 Multi-EasyGost 一样）
+
+用户以前一直用 KANIKIG 的 Multi-EasyGost（`gost.sh`）做"中转加密、落地解密"。`line gost` 用真正的 GOST v2 程序提供同样的菜单，问题和顺序都一样，配置文件也一样，所以：
+
+- 已经用 `gost.sh` 配好的机器，运行 `line gost` 能直接看到、删除、重启原来的配置；两个工具可以混着用。
+- 用新工具配的 GOST 节点，和别的机器上 `gost.sh` 装的 GOST（2.11.2）能互相对接（已实测，第 9 节）。
+
+```bash
+curl -fsSL https://github.com/woniuxiaodidi234-bit/createnet/releases/latest/download/line.sh | sudo sh -s -- gost
+```
+
+已经装了 nettest-probe 的机器直接执行 `nettest-probe line gost`。菜单要在终端里运行（问题通过 `/dev/tty` 读键盘）。
+
+### 12.1 主菜单
+
+| 编号 | 功能 | 和 gost.sh 的不同 |
+|---|---|---|
+| 1 | 安装 gost | 安装固定版本 GOST 2.12.0（v2 的最后一版），核对 SHA-256；连不上 GitHub 时可以输入事先传上来的安装包路径（代替 gost.sh 的"大陆镜像"） |
+| 2 | 更新 gost | 已经是 2.12.0 时说明；旧版本（例如 gost.sh 装的 2.11.2）换成 2.12.0，配置保留 |
+| 3 | 卸载 gost | 先确认；删除程序、服务（包括 gost.sh 装在 `/usr/lib/systemd/system` 的）、`/etc/gost`、本工具加的定时任务；证书目录和均衡负载列表留着 |
+| 4、5、6 | 启动、停止、重启 | 启动和重启都按 rawconf 重新生成 config.json；没有配置时不启动 |
+| 7 | 新增gost转发配置 | 见第 12.2 节 |
+| 8 | 查看现有gost配置 | ss、socks5、http 显示加密方式、用户名和密码 |
+| 9 | 删除一则gost配置 | 输入 0 取消 |
+| 10 | gost定时重启配置 | 每几小时或每天几点重启；写进 root 的 crontab（`line gost restart`），gost.sh 写进 `/etc/crontab` 的那种不能执行的行会被删掉 |
+| 11 | 自定义TLS证书配置 | 见第 12.3 节 |
+| 0 | 退出 | gost.sh 执行一项就退出，这里回到菜单 |
+
+输入错了会重新问，不会像 gost.sh 那样直接退出。
+
+### 12.2 新增配置（菜单 7）
+
+| 选项 | GOST 配置（S 本机端口，D 目标，P 目标端口） | 说明 |
+|---|---|---|
+| [1] tcp+udp流量转发, 不加密 | `tcp://:S/D:P`、`udp://:S/D:P` | |
+| [2] 加密隧道流量转发：tls / ws / wss | `tcp://:S`、`udp://:S`，链 `relay+tls://D:P` | tls、wss 会问"落地机是否开启了自定义tls证书"，选是时目标必须填域名，链上加 `?secure=true`，校验落地的证书 |
+| [3] 解密由gost传输而来的流量并转发：tls / ws / wss | `relay+tls://:S/D:P?cert=…&key=…` | 目标默认 127.0.0.1（交给本机的节点，例如 gost 的 ss 或 `line landing` 的 sing-box）；只监听 TCP，UDP 在隧道里 |
+| [4] 一键安装ss/socks5/http代理 | `ss://加密:密码@:P` 加 `ssu://…`、`socks5://用户:密码@:P`、`http://用户:密码@:P` | 密码直接回车用随机生成的 16 位；ss 的 6 种加密和 gost.sh 相同；**ss 同时开了 UDP**（gost.sh 只开 TCP） |
+| [5] 进阶：多落地均衡负载：不加密 / tls / ws / wss | `tcp://:S?ip=/root/名字.txt&strategy=…` 或链 `relay+tls://:?ip=…` | 落地列表一行一个 `IP:端口`，可以随时编辑，重启生效；策略 round、random、fifo |
+| [6] 进阶：转发CDN自选节点：不加密 / ws / wss | `tcp://:S/IP:端口?host=域名` 或链 `relay+ws://IP:端口?host=域名` | 端口 80、443 或自定义 |
+
+本机端口会检查：已经用在别的 gost 配置里、被本机的线路（`line landing`、`line relay`）用了、或者被别的程序占着，都会重新询问。新增后打印下一步（例如在落地上配对应的解密）和要在安全组里放行的端口。
+
+用户以前的两种做法，对应的菜单选择：
+
+- **1 级环回**（中转加密，落地自己解密给本机的节点）：落地 7 → [3] 解密，tls，端口 12001，目标 127.0.0.1，端口 22001（节点的端口；节点可以是菜单 [4] 的 ss，也可以是 `line landing --extra ss` 等建的 sing-box 节点）；中转 7 → [2] 加密，tls，端口 32001，目标落地的域名或 IP，端口 12001。客户端连中转的 32001，用节点的协议和密码。
+- **2 级中转**（zz1 加密 → zz2 解密后转给落地）：zz1 7 → [2] 加密，端口 32001，目标 zz2，端口 22001；zz2 7 → [3] 解密，端口 22001，目标落地，端口 22001；落地在 22001 上建节点。
+
+### 12.3 证书（菜单 11）
+
+解密端（tls、wss）用的证书：
+
+1. `/root/gost_cert/cert.pem` 和 `key.pem` 都在时用它们（自定义证书，和 gost.sh 相同）。
+2. 否则用本工具给这台机器生成的自签名证书（`/etc/gost/self-cert/`，名字是随机的 `www.xxxx.com`）。gost.sh 这时用 GOST 内置的证书，证书上写着 GOST，主动探测一眼就能认出来。加密端不开证书校验时，两种都能连。
+
+菜单 11 的三项：
+
+- **[1] ACME一键申请证书**：向 Let's Encrypt 申请（gost.sh 用 acme.sh 和 ZeroSSL，要先注册 ZeroSSL 邮箱；这里不用邮箱），ECDSA P-256 证书。验证方式：
+  - **HTTP 申请**：本机临时在 80 端口回答验证请求，域名要解析到本机，80 端口要空着并在安全组里放行。
+  - **Cloudflare DNS API 申请**：用 Global API Key（同时填账户邮箱）或 API 令牌（邮箱直接回车，令牌要有"区域.DNS 编辑"权限）在 Cloudflare 上临时加一条 `_acme-challenge` TXT 记录，签好后删掉。不需要 80 端口。
+  - 申请成功后写进 `/root/gost_cert`，重启 gost；设置每天一次的 `line gost renew` 定时任务，到期前 30 天自动续签（HTTP 方式续签时，如果 gost 自己占着 80 端口，先停一下 gost）。申请用的域名、方式和 Cloudflare 密钥存在 `/etc/gost/acme.json`（0600），ACME 账户私钥在 `/etc/gost/acme-account.pem`（0600）。
+- **[2] 手动上传证书**：建好 `/root/gost_cert`，把 `cert.pem`（含证书链）和 `key.pem` 传进去，再用菜单 6 重启。
+- **[3] 查看或删除自定义证书**：显示证书上的域名和有效期，并检查私钥和证书是否是一对；可以删除，之后改用自签名证书。
+
+### 12.4 文件和服务
+
+| 文件 | 说明 |
+|---|---|
+| `/usr/bin/gost` | GOST 2.12.0 程序（和 gost.sh 同一位置） |
+| `/etc/gost/rawconf` | 配置列表，一行一条：`方法/本机端口#目标#目标端口`，格式和 gost.sh 相同（0600，含代理密码） |
+| `/etc/gost/config.json` | 由 rawconf 生成的 GOST 配置：第一条在最外层，其余在 `Routes` 里，和 gost.sh 的结构相同（0600） |
+| `/etc/gost/self-cert/` | 自动生成的自签名证书 |
+| `/etc/gost/acme.json`、`acme-account.pem` | ACME 续签用的设置和账户私钥（0600） |
+| `/root/gost_cert/cert.pem`、`key.pem` | 自定义证书（和 gost.sh 相同） |
+| `/root/名字.txt` | 均衡负载的落地列表（和 gost.sh 相同） |
+
+服务名是 `gost`，和 gost.sh 相同：systemd 下写 `/etc/systemd/system/gost.service`（会盖过 gost.sh 装在 `/usr/lib/systemd/system` 的同名服务），没有 systemd 时和其他服务一样退回 OpenRC、procd 或后台进程（第 6 节）。这个服务不加 `ProtectHome` 等加固项：GOST 要读 `/root` 下的证书和列表。防火墙（ufw、firewalld）和线路端口一起管理：gost 配置用到的端口会被放行，删掉配置后关掉。
+
+### 12.5 外部连接
+
+只在用户在菜单里选择时才发生：安装或更新时从 GitHub 下载 GOST（`github.com/ginuerzh/gost/releases`，核对 SHA-256）；申请证书时连接 Let's Encrypt（`acme-v02.api.letsencrypt.org`），选 Cloudflare 时连接 `api.cloudflare.com`，用的是用户自己填的密钥。
+
+### 12.6 隐蔽性
+
+GOST 的 relay+tls、relay+wss 是标准 TLS，外面看是一个 HTTPS 服务；用自定义证书（有真实域名）时更像普通网站。里面跑 ss 或 VMess 这类本身不是 TLS 的协议最合适；里面再跑 REALITY、Trojan、VLESS-TLS 会变成 TLS 套 TLS（第 1 节）。ws 隧道是明文 WebSocket，只用来套 CDN。

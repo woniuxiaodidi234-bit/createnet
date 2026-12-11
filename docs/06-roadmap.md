@@ -46,7 +46,7 @@ GitHub Actions（`.github/workflows/ci.yml`）：每次推送和提交 PR 时运
 ## 4. 第二阶段（暂不实现）
 
 1. **原生 App**：iOS、Android 和桌面托盘程序。复用现有 Web 界面（套一层原生外壳），通过 gomobile 内嵌 Go 探针核心，让手机也能直接作为起点测试（前台测试；iOS 不支持长时间后台运行）。
-2. ~~**GOST 衔接**~~：已经由 M7"搭建线路"代替（docs/07），没有用 GOST。以后可以做的是"走真实线路"的全程测试：探针通过线路本身（REALITY、Hysteria2）发 UDP 和 TCP，直接测业务流量实际走的路径。
+2. ~~**GOST 衔接**~~：已经由 M7"搭建线路"代替（docs/07），线路本身没有用 GOST；后来另加了和 Multi-EasyGost 一样的 `line gost` 菜单（docs/07 第 12 节）。以后可以做的是"走真实线路"的全程测试：探针通过线路本身（REALITY、Hysteria2）发 UDP 和 TCP，直接测业务流量实际走的路径。
 3. 多个起点对比（比如家里和工作室）。
 4. 路由变化告警，以及带宽的长期趋势。
 5. 导入供应商公布的测试 IP 列表（从文本里批量识别 IP）。
@@ -80,6 +80,7 @@ GitHub Actions（`.github/workflows/ci.yml`）：每次推送和提交 PR 时运
 - 2026-12：SSH 部署按 OpenSSH 的顺序优先选 Ed25519 主机密钥（Go 的 SSH 库默认优先 RSA，显示的指纹会和用户手动登录时看到的不一样）；普通用户在上传程序之前先检查 sudo 能不能用，不能用就直接报错，不用白等几 MB 的上传。上传的程序由 root 复制到安装目录，而不是 `mv` 过去：`mv` 会保留登录用户这个属主，这个用户（或者以它身份运行的任何程序）之后不用 sudo 就能替换以 root 运行的探针。
 - 2026-12：第二阶段原计划"衔接用户的 GOST 脚本"，实际改成自己搭线路：落地用 sing-box 提供 VLESS + REALITY（TCP）和 Hysteria2（同号 UDP），中转用探针程序自带的用户态转发，客户端推荐 Clash Verge Rev。没有用 GOST：REALITY 和 Hysteria2 已经端到端加密并伪装，再套 GOST 会变成 TLS 套 TLS，更容易被识别；中转也没有用 iptables：NAT 机和 OpenVZ/LXC 上常常改不了，用户原来的 natcfg.sh 还会清空整条 nat 链。理由见 docs/07 第 1、2、11 节。
 - 2026-12（后来）：按用户的要求，把老脚本能做的都加上，作为可选项，默认不变：落地可以加开 TUIC v5、Shadowsocks 2022、VMess + WebSocket、VLESS + WebSocket + TLS、Trojan、Socks5，每个一个端口，共用落地的密码（`--extra`，或者询问时多选）；线路码加了 `x`、`y` 两个字段，老的线路码照样能用。中转加了转发方式（`--mode`）：`iptables`（内核 DNAT，像 natcfg.sh，但只用自己的链、只改发给本机地址的包、卸载时删干净）和 GOST 式的 `ws`、`wss`、`tls`、`quic` 隧道。隧道没有用 GOST 程序，而是在中转上也跑 sing-box，入口分别是落地的 VMess-WS、VLESS-WS-TLS、Trojan、Hysteria2，少一个要维护的程序。Socks5 只能直连落地，中转不转发：Socks5 的 UDP 会绕过中转，sing-box 的 Socks5 UDP 还用随机端口，所以 Socks5 只提供 TCP。见 docs/07 第 1.1、2 节。落地的协议原来分两步问（先问 REALITY 加不加 Hysteria2，再问其他协议），用户以为只有两个协议，后来合成一个多选列表。
+- 2026-12（再后来）：用户说明自己一直用 KANIKIG 的 Multi-EasyGost（gost.sh）做"中转 tls 加密 → 落地解密给本机节点"（1 级环回）和"zz1 加密 → zz2 解密 → 落地"（2 级中转），要求把这个脚本完整加进来。原来的设计是不用 GOST 程序（AGENTS.md 也这样写），这次改了：加了 `line gost` 菜单，下载固定版本的 GOST 2.12.0（核对 SHA-256），菜单的 11 项和新增配置的 6 种功能、问题顺序、rawconf 和 config.json 的格式、文件位置、服务名都和 gost.sh 相同，两个工具能读对方的配置，和 gost.sh 装的 2.11.2 能互相对接。比 gost.sh 多做或改掉的：下载核对 SHA-256；输入错了重新问而不是退出；ss 同时开 UDP（ssu）；没有自定义证书时用随机名字的自签名证书，不用写着 GOST 的内置证书；ACME 用 x/crypto/acme 直接向 Let's Encrypt 申请，不装 acme.sh、不要 ZeroSSL 邮箱，Cloudflare 也支持 API 令牌，并自动续签；定时重启写成 cron 能执行的格式（gost.sh 的写法不会执行）；端口和本机线路、别的程序冲突时提醒；防火墙随配置放行和关闭。线路的默认做法（REALITY + Hysteria2，用户态转发）不变。见 docs/07 第 12 节。
 - 2026-12：`line landing` 会从 GitHub 下载 sing-box，这是 nettest 唯一会下载并运行的外部程序（固定版本和 SHA-256，可以用 `--sing-box` 离线安装）。探针的测量功能仍然不依赖任何外部程序（AGENTS.md 规则 2）；sing-box 不是 Go 依赖，不编进 nettest（规则 10）。
 - 2026-12：搭线路的服务器要知道自己的公网地址，所以汇总端加了公开接口 `GET /ip`（只返回请求的来源 IP，不涉及第三方）。
 - 2026-12：为了不依赖汇总端，项目公开发布到 GitHub 仓库 createnet，每个发布带一个直接从 GitHub 下载程序的 `line.sh`（docs/07 第 3 节）。公开仓库从一个快照提交开始，没有带上私有仓库的提交历史；Go 模块路径仍是 `github.com/woniuxiaodidi234-bit/nettest`，这只影响 `go install` 这种按路径安装的方式，不影响编译和发布。没有汇总端时，网卡上只有内网地址的服务器要用 `--addr` 指定公网地址，而不是去问第三方的 IP 查询服务。

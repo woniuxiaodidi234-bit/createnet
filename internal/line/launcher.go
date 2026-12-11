@@ -102,7 +102,7 @@ die() { printf '错误: %s\n' "$*" >&2; exit 1; }
 
 [ "$(uname -s)" = Linux ] || die "线路只能搭在 Linux 服务器上"
 [ "$(id -u)" = 0 ] || die "需要 root 权限，请用 sudo sh 运行"
-[ $# -gt 0 ] || die "缺少参数：落地机用 landing，中转机用 relay 线路码"
+[ $# -gt 0 ] || die "缺少参数：落地机用 landing，中转机用 relay 线路码，GOST 菜单用 gost"
 m=$(uname -m)
 case "$m" in
   x86_64|amd64) arch=amd64 ;;

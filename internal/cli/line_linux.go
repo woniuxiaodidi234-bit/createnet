@@ -770,6 +770,7 @@ func cmdLineStatus(args []string) error {
 	if err != nil {
 		return err
 	}
+	defer gostStatusLine()
 	if st.Landing == nil && len(st.Relays) == 0 {
 		fmt.Println("这台机器上还没有搭建线路")
 		return nil

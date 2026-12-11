@@ -138,7 +138,12 @@ function LineCard({ hub }) {
         <${Code} text=${d.release_relay} />`}
       <h3 style="margin: 12px 0 8px">3. 电脑</h3>
       <p class="hint">Windows 和 macOS 都用 Clash Verge Rev：「订阅」→「新建」→ 类型选 Local，选中转机生成的 clash-端口.yaml；再到「设置」里打开「虚拟网卡模式」。在「代理」页的「节点选择」里选线路和协议（每条线路的每个协议是一个节点），在首页选「规则」（绕过局域网和中国大陆）或「全局」（全部走代理）。</p>
-      <p class="hint">以后在服务器上：nettest-probe line links 再看链接和配置，line status 看状态，line uninstall 卸载。</p>`}
+      <p class="hint">以后在服务器上：nettest-probe line links 再看链接和配置，line status 看状态，line uninstall 卸载。</p>
+      <h3 style="margin: 12px 0 8px">GOST 菜单（可选）</h3>
+      <p class="hint">和 Multi-EasyGost 的 gost.sh 一样的菜单，用 GOST 程序做 tls/ws/wss 加密隧道和解密、ss/socks5/http 代理、多落地均衡负载、CDN 自选节点、证书和定时重启，配置和原脚本通用。用 root 在终端里执行，按编号选择（1 安装，7 新增配置）：</p>
+      <${Code} text=${d.gost} />
+      ${d.release_gost && html`<p class="hint">或者直接从 GitHub 下载：</p>
+        <${Code} text=${d.release_gost} />`}`}
   <//>`;
 }
 

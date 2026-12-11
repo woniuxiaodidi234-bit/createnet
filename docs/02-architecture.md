@@ -142,16 +142,18 @@ ICMP 不可用时，探针会在上报里注明原因，汇总端自动改用该
 
 | 选择 | 理由 |
 |---|---|
-| Go 1.26，`CGO_ENABLED=0` | 编译出来就是一个文件，交叉编译方便，占用资源少，适合配置很低的 NAT 机；GOST 也是 Go 写的（第二阶段最后没有用 GOST，见 docs/07 第 1 节） |
+| Go 1.26，`CGO_ENABLED=0` | 编译出来就是一个文件，交叉编译方便，占用资源少，适合配置很低的 NAT 机；GOST 也是 Go 写的（线路本身没有用 GOST，见 docs/07 第 1 节；`line gost` 菜单下载 GOST v2 程序单独运行，不链接进 nettest，见 docs/07 第 12 节） |
 | `modernc.org/sqlite` | 纯 Go 实现的 SQLite，不需要 CGO |
 | `golang.org/x/net` | ICMP 和 IPv4/IPv6 套接字控制 |
 | `golang.org/x/crypto/ssh` | SSH 一键部署 |
+| `golang.org/x/crypto/acme` | `line gost` 菜单申请 Let's Encrypt 证书（代替 Multi-EasyGost 用的 acme.sh，不用再下载一个脚本）；已有的依赖，没有新增模块 |
 | `golang.org/x/sys` | Windows 服务、套接字选项 |
 | `net/http` 自带的 ServeMux（Go 1.22 起支持按方法和路径参数路由） | 不需要第三方路由库 |
 | Preact + htm + uPlot（放在 `web/vendor/`） | 界面不需要 Node 构建步骤，`go build` 就能得到完整程序 |
 | `time/tzdata` | 把时区数据打包进程序，Windows 和精简系统上也能正确换算高峰时段 |
 | 落地服务端用 sing-box 1.14.8（单独下载的程序，不是 Go 依赖） | 一个进程同时提供 VLESS + REALITY 和 Hysteria2；有静态编译的 Linux 包（amd64、arm64 的 musl 版，armv7、386），不依赖 glibc。它不编进 nettest，只由 `line landing` 下载到落地机，版本和 SHA-256 固定在 `internal/line/singbox.go`。探针的测量功能仍然不依赖任何外部程序 |
 | 中转默认用自带的用户态转发（`internal/forward`，只用标准库） | 不依赖 iptables，NAT 机和 OpenVZ/LXC 上也能用；TCP 拆成两段，跨境那段由中转的 BBR 控制；落地可以用域名。iptables 和隧道方式是给习惯老脚本的用户的选项。理由见 docs/07 第 2 节 |
+| `line gost` 菜单用 GOST 2.12.0（单独下载的程序） | 用户以前的 Multi-EasyGost 脚本基于 GOST v2；用同一个程序才能和用户已有的 GOST 节点（2.11.2）对接，并且原样支持均衡负载、CDN Host、ss 的老加密方式。2.12.0 是 v2 的最后一版，有 amd64、arm64、armv7、386 的静态包；版本和 SHA-256 固定在 `internal/line/gost.go`。不编进 nettest |
 | 客户端推荐 Clash Verge Rev（mihomo 内核） | Windows、macOS 通用，开源；支持 Hysteria2、REALITY、虚拟网卡和按进程分流，可以代替 macOS 上没有的 Netch |
 
 第一阶段把计划中的 Flutter 原生客户端换成了内嵌 Web 界面，原因有三：五个平台都能直接用浏览器打开；iOS 不需要签名和开发者账号；在当前开发环境里可以完整验证。原生 App 放到第二阶段，届时可以复用这套 Web 界面，并通过 gomobile 内嵌 Go 探针，让手机也能直接充当起点测试（见 docs/06）。

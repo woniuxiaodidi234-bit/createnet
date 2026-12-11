@@ -213,7 +213,7 @@ func keepExtras(old []line.Extra, protos []string) []line.Extra {
 func askLanding(p *prompter, l *line.Landing, what landingAsk, check netCheck) (string, error) {
 	fmt.Fprintln(p.out, "设置落地：直接回车用方括号里的默认值（加 -y 不再询问）")
 	if what.proto {
-		fmt.Fprintln(p.out, "协议：")
+		fmt.Fprintln(p.out, "主协议（老脚本里的 VMess、VLESS、Trojan、Shadowsocks、Socks 和 TUIC 在下一步选）：")
 		fmt.Fprintln(p.out, "  1) VLESS+REALITY（TCP）+ Hysteria2（UDP，同一个端口号）：推荐。游戏走 Hysteria2，UDP 被限速时还有 REALITY")
 		fmt.Fprintln(p.out, "  2) 只开 VLESS+REALITY（TCP）：机房或运营商封 UDP 时用")
 		tcpOnly, err := p.askChoice("选择协议", l.TCPOnly)

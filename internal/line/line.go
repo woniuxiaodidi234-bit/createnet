@@ -1,7 +1,8 @@
 // Package line builds the proxy line of docs/07. The landing runs sing-box
 // with VLESS + Vision + REALITY on a TCP port and Hysteria2 on the UDP port
-// of the same number; a relay forwards that port with package forward; a
-// client gets share links and a mihomo (Clash Verge Rev) configuration.
+// of the same number, plus the extra protocols the user picks (extra.go),
+// each on a port of its own; a relay forwards those ports; a client gets
+// share links and a mihomo (Clash Verge Rev) configuration.
 package line
 
 import (
@@ -24,6 +25,7 @@ import (
 	"net"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -38,35 +40,38 @@ const (
 
 // Landing is a landing's settings and keys, kept in its state file.
 type Landing struct {
-	Name       string `json:"name"`
-	Addr       string `json:"addr"` // address that relays and clients connect to
-	Port       int    `json:"port"` // TCP: REALITY, UDP: Hysteria2
-	SNI        string `json:"sni"`  // REALITY server name: the borrowed site
-	Dest       string `json:"dest"` // REALITY handshake target, host:port
-	HY2SNI     string `json:"hy2_sni,omitempty"`
-	TCPOnly    bool   `json:"tcp_only,omitempty"`
-	UUID       string `json:"uuid"`
-	PrivateKey string `json:"private_key"`
-	PublicKey  string `json:"public_key"`
-	ShortID    string `json:"short_id"`
-	Password   string `json:"hy2_password,omitempty"`
-	CertSHA256 string `json:"cert_sha256,omitempty"` // of the Hysteria2 certificate
+	Name       string  `json:"name"`
+	Addr       string  `json:"addr"` // address that relays and clients connect to
+	Port       int     `json:"port"` // TCP: REALITY, UDP: Hysteria2
+	SNI        string  `json:"sni"`  // REALITY server name: the borrowed site
+	Dest       string  `json:"dest"` // REALITY handshake target, host:port
+	HY2SNI     string  `json:"hy2_sni,omitempty"`
+	TCPOnly    bool    `json:"tcp_only,omitempty"`
+	UUID       string  `json:"uuid"`
+	PrivateKey string  `json:"private_key"`
+	PublicKey  string  `json:"public_key"`
+	ShortID    string  `json:"short_id"`
+	Password   string  `json:"hy2_password,omitempty"`
+	CertSHA256 string  `json:"cert_sha256,omitempty"` // of the self-signed certificate (Hysteria2 and TLS extras)
+	Extras     []Extra `json:"extras,omitempty"`      // extra protocols, each on its own port
 }
 
 // Endpoint is what a client needs to use a landing, directly or through a
 // relay (then Host and Port are the relay's). A line code carries one
 // from the landing to the relays; the short JSON names keep it short.
 type Endpoint struct {
-	Name       string `json:"m"`
-	Host       string `json:"h"`
-	Port       int    `json:"p"`
-	UUID       string `json:"u"`
-	PublicKey  string `json:"k"`
-	ShortID    string `json:"s"`
-	SNI        string `json:"n"`
-	Password   string `json:"w,omitempty"` // Hysteria2; empty when the line is TCP only
-	HY2SNI     string `json:"c,omitempty"` // empty: the same as SNI
-	CertSHA256 string `json:"f,omitempty"`
+	Name       string  `json:"m"`
+	Host       string  `json:"h"`
+	Port       int     `json:"p"`
+	UUID       string  `json:"u"`
+	PublicKey  string  `json:"k"`
+	ShortID    string  `json:"s"`
+	SNI        string  `json:"n"`
+	Password   string  `json:"w,omitempty"` // Hysteria2; empty when the line is TCP only
+	HY2SNI     string  `json:"c,omitempty"` // empty: the same as SNI
+	CertSHA256 string  `json:"f,omitempty"`
+	Extras     []Extra `json:"x,omitempty"` // extra protocols (extra.go)
+	XPass      string  `json:"y,omitempty"` // their password; set when there are extras
 }
 
 // Endpoint returns the landing's endpoint for direct connections.
@@ -76,7 +81,13 @@ func (l Landing) Endpoint() Endpoint {
 		PublicKey: l.PublicKey, ShortID: l.ShortID, SNI: l.SNI,
 	}
 	if !l.TCPOnly {
-		e.Password, e.CertSHA256 = l.Password, l.CertSHA256
+		e.Password = l.Password
+	}
+	if len(l.Extras) > 0 {
+		e.Extras, e.XPass = slices.Clone(l.Extras), l.Password
+	}
+	if e.needsCert() {
+		e.CertSHA256 = l.CertSHA256
 		if l.HY2SNI != l.SNI {
 			e.HY2SNI = l.HY2SNI
 		}
@@ -96,8 +107,10 @@ func (e Endpoint) HY2ServerName() string {
 }
 
 // Via returns the endpoint as reached through a relay.
+// Extra protocols keep their ports: see WithExtraPort.
 func (e Endpoint) Via(name, host string, port int) Endpoint {
 	e.Name, e.Host, e.Port = name, host, port
+	e.Extras = slices.Clone(e.Extras)
 	return e
 }
 
@@ -132,23 +145,29 @@ func (e Endpoint) Validate() error {
 	if !ValidHostname(e.SNI) {
 		return fmt.Errorf("REALITY 伪装域名 %q 无效", e.SNI)
 	}
-	if e.Password == "" {
+	if err := e.validateExtras(); err != nil {
+		return err
+	}
+	if e.Password != "" && !passwordRe.MatchString(e.Password) {
+		return errors.New("Hysteria2 密码无效")
+	}
+	if !e.needsCert() {
 		if e.HY2SNI != "" || e.CertSHA256 != "" {
 			return errors.New("缺少 Hysteria2 密码")
 		}
 		return nil
 	}
-	if !passwordRe.MatchString(e.Password) {
-		return errors.New("Hysteria2 密码无效")
-	}
 	if e.HY2SNI != "" && !ValidHostname(e.HY2SNI) {
-		return fmt.Errorf("Hysteria2 证书域名 %q 无效", e.HY2SNI)
+		return fmt.Errorf("证书域名 %q 无效", e.HY2SNI)
 	}
 	if !sha256Re.MatchString(e.CertSHA256) {
-		return errors.New("Hysteria2 证书指纹无效")
+		return errors.New("证书指纹无效")
 	}
 	return nil
 }
+
+// Equal reports whether two endpoints are the same line.
+func (e Endpoint) Equal(o Endpoint) bool { return e.Code() == o.Code() }
 
 // codePrefix starts a line code; the digit is the format version.
 const codePrefix = "nl1:"
@@ -196,8 +215,8 @@ func (l Landing) Validate() error {
 	if err != nil || pub != l.PublicKey {
 		return errors.New("REALITY 私钥和公钥不匹配")
 	}
-	if !l.TCPOnly && l.Password == "" {
-		return errors.New("缺少 Hysteria2 密码")
+	if (!l.TCPOnly || len(l.Extras) > 0) && l.Password == "" {
+		return errors.New("缺少密码")
 	}
 	return nil
 }

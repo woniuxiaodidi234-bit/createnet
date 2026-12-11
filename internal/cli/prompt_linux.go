@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -122,16 +123,94 @@ func freeLandingPort(check func(int) error) int {
 // landingAsk says which landing settings to ask for: those not given as
 // flags.
 type landingAsk struct {
-	proto, port, password, addr, sni, name bool
-	hasPassword                            bool // Enter keeps the current password
+	proto, extras, port, extraPorts, password, addr, sni, name bool
+	hasPassword                                                bool // Enter keeps the current password
 }
 
-// askLanding asks for the protocols, the port, the password, the address,
-// the site REALITY borrows and the name, in that order (the protocols decide
-// whether the UDP port must be free too).
-// check tells whether a port is free for the given protocols. It returns
-// the password the person typed, or "" for "random" or "keep".
-func askLanding(p *prompter, l *line.Landing, what landingAsk, check func(port int, tcpOnly bool) error) (string, error) {
+// netCheck tells whether a port is free on the given networks.
+type netCheck func(port int, tcp, udp bool) error
+
+// parseChoices reads numbers 1..n separated by spaces or commas; "0"
+// alone means none.
+func parseChoices(s string, n int) ([]int, error) {
+	s = strings.TrimSpace(s)
+	if s == "0" {
+		return nil, nil
+	}
+	var out []int
+	for _, f := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' || r == '，' || r == '、' }) {
+		k, err := strconv.Atoi(f)
+		if err != nil || k < 1 || k > n {
+			return nil, fmt.Errorf("请输入 1–%d 之间的编号，多个用空格或逗号分开；都不开输入 0", n)
+		}
+		if !slices.Contains(out, k) {
+			out = append(out, k)
+		}
+	}
+	return out, nil
+}
+
+// extraConflict says which other listener of the landing already uses the
+// port on one of the networks of proto.
+func extraConflict(l *line.Landing, proto string, port int) error {
+	info, _ := line.ExtraInfoOf(proto)
+	for _, o := range l.Endpoint().Listeners() {
+		if o.Proto == proto || o.Port != port {
+			continue
+		}
+		if (info.TCP && o.TCP) || (info.UDP && o.UDP) {
+			return fmt.Errorf("%d 端口已经给 %s 用了", port, listenerTitle(o.Proto))
+		}
+	}
+	return nil
+}
+
+func listenerTitle(proto string) string {
+	if proto == "reality" {
+		return "VLESS+REALITY"
+	}
+	info, _ := line.ExtraInfoOf(proto)
+	return info.Title
+}
+
+// suggestExtraPort is the first port after from that is free and that
+// no other listener of the landing uses (even on the other network: one
+// number per protocol is easier to follow), or 0.
+func suggestExtraPort(l *line.Landing, proto string, from int, check netCheck) int {
+	info, _ := line.ExtraInfoOf(proto)
+	used := func(p int) bool {
+		return slices.ContainsFunc(l.Endpoint().Listeners(), func(o line.Listener) bool { return o.Proto != proto && o.Port == p })
+	}
+	for p := from; p <= 65535 && p < from+2000; p++ {
+		if !used(p) && check(p, info.TCP, info.UDP) == nil {
+			return p
+		}
+	}
+	return 0
+}
+
+// keepExtras makes the extras list for protos, keeping the port and path
+// of those the landing already has (a new one gets port 0: pick later).
+func keepExtras(old []line.Extra, protos []string) []line.Extra {
+	var out []line.Extra
+	for _, proto := range protos {
+		x := line.Extra{Proto: proto}
+		for _, o := range old {
+			if o.Proto == proto {
+				x = o
+			}
+		}
+		out = append(out, x)
+	}
+	return out
+}
+
+// askLanding asks for the protocols, the extra protocols, the ports, the
+// password, the address, the site REALITY borrows and the name, in that
+// order (the protocols decide which networks of a port must be free).
+// check tells whether a port is free on given networks. It returns the
+// password the person typed, or "" for "random" or "keep".
+func askLanding(p *prompter, l *line.Landing, what landingAsk, check netCheck) (string, error) {
 	fmt.Fprintln(p.out, "设置落地：直接回车用方括号里的默认值（加 -y 不再询问）")
 	if what.proto {
 		fmt.Fprintln(p.out, "协议：")
@@ -143,8 +222,35 @@ func askLanding(p *prompter, l *line.Landing, what landingAsk, check func(port i
 		}
 		l.TCPOnly = tcpOnly
 	}
+	if what.extras {
+		fmt.Fprintln(p.out, "其他协议（老 v2ray、GOST 脚本里的那些；可多选，每个用自己的端口；客户端里每个协议是一个节点，用哪个你自己选）：")
+		var def []string
+		for i, info := range line.ExtraInfos {
+			fmt.Fprintf(p.out, "  %d) %s：%s\n", i+1, info.Title, info.Desc)
+			if slices.ContainsFunc(l.Extras, func(x line.Extra) bool { return x.Proto == info.Proto }) {
+				def = append(def, strconv.Itoa(i+1))
+			}
+		}
+		d := strings.Join(def, ",")
+		if d == "" {
+			d = "0"
+		}
+		var picked []int
+		if _, err := p.askValid("输入编号，多个用空格或逗号分开（0 = 都不开）", d, func(a string) error {
+			var err error
+			picked, err = parseChoices(a, len(line.ExtraInfos))
+			return err
+		}); err != nil {
+			return "", err
+		}
+		var protos []string
+		for _, k := range picked {
+			protos = append(protos, line.ExtraInfos[k-1].Proto)
+		}
+		l.Extras = keepExtras(l.Extras, protos)
+	}
 	if what.port {
-		chk := func(n int) error { return check(n, l.TCPOnly) }
+		chk := func(n int) error { return check(n, true, !l.TCPOnly) }
 		def := l.Port
 		if err := chk(def); err != nil {
 			if free := freeLandingPort(chk); free != 0 {
@@ -157,6 +263,31 @@ func askLanding(p *prompter, l *line.Landing, what landingAsk, check func(port i
 			return "", err
 		}
 		l.Port = n
+	}
+	if what.extraPorts {
+		// Every extra protocol gets a port; new ones start after the main port.
+		for i := range l.Extras {
+			x := &l.Extras[i]
+			info, _ := line.ExtraInfoOf(x.Proto)
+			chk := func(n int) error {
+				if err := extraConflict(l, x.Proto, n); err != nil {
+					return err
+				}
+				return check(n, info.TCP, info.UDP)
+			}
+			def := x.Port
+			if def == 0 || chk(def) != nil {
+				def = suggestExtraPort(l, x.Proto, l.Port+1, check)
+			}
+			if def == 0 {
+				def = 20000
+			}
+			n, err := p.askPort(info.Title+" 的端口", def, chk)
+			if err != nil {
+				return "", err
+			}
+			x.Port = n
+		}
 	}
 	pw := ""
 	if what.password {
@@ -229,18 +360,45 @@ func validAddr(a string) error {
 
 // relayAsk says which relay settings to ask for.
 type relayAsk struct {
-	proto, port, addr, publicPort, name bool
+	mode, proto, port, extras, extraPorts, addr, publicPort, name bool
 }
 
-// askRelay asks for what the relay forwards, its port, the address and
-// port clients use, and the name. check tells whether a port is free.
-func askRelay(p *prompter, r *relayLine, what relayAsk, check func(port int, tcpOnly bool) error) error {
+// askRelay asks how the relay passes traffic on, what it passes, its
+// ports, the address and port clients use, and the name. check tells
+// whether a port is free on given networks.
+func askRelay(p *prompter, r *relayLine, what relayAsk, check netCheck) error {
 	fmt.Fprintln(p.out, "设置中转：直接回车用方括号里的默认值（加 -y 不再询问）")
-	fmt.Fprintln(p.out, "  中转只转发，不解密；密码在落地上设置，客户端用的就是落地的密码")
+	fmt.Fprintln(p.out, "  中转不解密；密码在落地上设置，客户端用的就是落地的密码")
+	if what.mode {
+		fmt.Fprintln(p.out, "中转到落地怎么走：")
+		def := 1
+		for i, m := range line.Modes {
+			note := ""
+			if err := line.ModeUsable(m.Mode, r.Landing); err != nil {
+				note = "（现在不能用：" + err.Error() + "）"
+			}
+			fmt.Fprintf(p.out, "  %d) %s：%s%s\n", i+1, m.Title, m.Desc, note)
+			if m.Mode == r.mode() {
+				def = i + 1
+			}
+		}
+		a, err := p.askValid("选择", strconv.Itoa(def), func(a string) error {
+			k, err := strconv.Atoi(a)
+			if err != nil || k < 1 || k > len(line.Modes) {
+				return fmt.Errorf("请输入 1–%d", len(line.Modes))
+			}
+			return line.ModeUsable(line.Modes[k-1].Mode, r.Landing)
+		})
+		if err != nil {
+			return err
+		}
+		k, _ := strconv.Atoi(a)
+		r.Mode = line.Modes[k-1].Mode
+	}
 	if what.proto {
 		fmt.Fprintln(p.out, "转发哪些协议：")
-		fmt.Fprintln(p.out, "  1) TCP 和 UDP：REALITY + Hysteria2 都能用，推荐")
-		fmt.Fprintln(p.out, "  2) 只转发 TCP：只用 REALITY，中转机房封 UDP 或 UDP 很差时用")
+		fmt.Fprintln(p.out, "  1) TCP 和 UDP：落地开的协议都能用，推荐")
+		fmt.Fprintln(p.out, "  2) 只转发 TCP：没有 Hysteria2 和 TUIC，中转机房封 UDP 或 UDP 很差时用")
 		tcpOnly, err := p.askChoice("选择", r.TCPOnly)
 		if err != nil {
 			return err
@@ -248,11 +406,77 @@ func askRelay(p *prompter, r *relayLine, what relayAsk, check func(port int, tcp
 		r.TCPOnly = tcpOnly
 	}
 	if what.port {
-		n, err := p.askPort("本机监听的端口（TCP 和 UDP 同号；国内服务器别用 80、443，会查备案）", r.Port, func(n int) error { return check(n, r.TCPOnly) })
+		main := r.ports()[0]
+		n, err := p.askPort("本机监听的端口（VLESS+REALITY 和 Hysteria2 用，TCP 和 UDP 同号；国内服务器别用 80、443，会查备案）", r.Port, func(n int) error {
+			if err := relayConflict(r, "reality", n); err != nil {
+				return err
+			}
+			return check(n, main.TCP, main.UDP)
+		})
 		if err != nil {
 			return err
 		}
 		r.Port = n
+	}
+	// The landing's extra protocols this relay can pass on.
+	var can []line.ExtraInfo
+	for _, x := range r.Landing.Extras {
+		if info, _ := line.ExtraInfoOf(x.Proto); !info.Direct && (info.TCP || !r.TCPOnly) {
+			can = append(can, info)
+		}
+	}
+	if what.extras && len(can) > 0 {
+		fmt.Fprintln(p.out, "落地还开着这些协议，中转也转发哪些（每个用本机的一个端口）：")
+		var def []string
+		for i, info := range can {
+			fmt.Fprintf(p.out, "  %d) %s\n", i+1, info.Title)
+			if _, ok := r.ExtraPorts[info.Proto]; ok {
+				def = append(def, strconv.Itoa(i+1))
+			}
+		}
+		d := strings.Join(def, ",")
+		if d == "" {
+			d = "0"
+		}
+		var picked []int
+		if _, err := p.askValid("输入编号，多个用空格或逗号分开（0 = 都不转发）", d, func(a string) error {
+			var err error
+			picked, err = parseChoices(a, len(can))
+			return err
+		}); err != nil {
+			return err
+		}
+		ports := map[string]int{}
+		for _, k := range picked {
+			ports[can[k-1].Proto] = r.ExtraPorts[can[k-1].Proto]
+		}
+		r.ExtraPorts = ports
+	}
+	if what.extraPorts {
+		for _, info := range can {
+			n, ok := r.ExtraPorts[info.Proto]
+			if !ok {
+				continue
+			}
+			o := r.ports()[slices.IndexFunc(r.ports(), func(o relayPort) bool { return o.Proto == info.Proto })]
+			chk := func(n int) error {
+				if err := relayConflict(r, info.Proto, n); err != nil {
+					return err
+				}
+				return check(n, o.TCP, o.UDP)
+			}
+			if n == 0 || chk(n) != nil {
+				n = suggestRelayPort(r, info.Proto, check)
+			}
+			if n == 0 {
+				n = 20000
+			}
+			n, err := p.askPort(info.Title+" 在本机的端口", n, chk)
+			if err != nil {
+				return err
+			}
+			r.ExtraPorts[info.Proto] = n
+		}
 	}
 	if what.addr {
 		a, err := p.askValid("客户端连接这台中转用的地址（IP 或域名；NAT 机填商家给的外部地址）", r.Addr, validAddr)

@@ -8,7 +8,7 @@
 - 推荐中转放在哪个位置、选哪家供应商；
 - 中转买下后，一键部署探针，实测验收；
 - 长期监测正在使用的线路，出问题时判断是哪一段，并通过 Webhook 告警；
-- 选好以后，用两行命令**搭好线路**：落地装 sing-box（REALITY + Hysteria2），中转做 TCP+UDP 转发，电脑（Windows、macOS）用 Clash Verge Rev 按进程分流，游戏和推流各走合适的协议。
+- 选好以后，用两行命令**搭好线路**：落地装 sing-box（REALITY + Hysteria2，老脚本里的 VMess、VLESS、Trojan、Shadowsocks、Socks 和 TUIC 也可以加开），中转做 TCP+UDP 转发（也可以选 iptables 或 GOST 式的 ws、wss、tls、quic 隧道），电脑（Windows、macOS）用 Clash Verge Rev，线路、协议、全局还是绕过国内都由你自己选。
 
 测量部分不碰业务流量；不自己做加速客户端。
 
@@ -151,9 +151,9 @@ Windows 上在管理员 PowerShell 里运行 `& "$env:ProgramFiles\nettest\nette
 
 在**探针**页展开「搭建线路」复制命令，或者用上面从 GitHub 下载的命令（详细说明见 [docs/07](docs/07-line.md)）：
 
-1. **落地机**（root）：`curl … /line.sh | sudo sh -s -- landing`。下载并校验 sing-box，TCP 端口跑 VLESS + REALITY（借用 www.microsoft.com 的握手做伪装，可用 `--sni` 换），同号 UDP 端口跑 Hysteria2，开启 BBR，最后输出**线路码**。端口、协议和密码会询问，也可以用 `--port`、`--proto`、`--password` 给出。
-2. **中转机**（root）：`curl … /line.sh | sudo sh -s -- relay 线路码`。开一个高位端口（端口、协议、地址都会询问，默认随机端口；国内云的 80/443 要备案），把 TCP 和 UDP 原样转给落地，输出 Clash Verge Rev 配置文件和分享链接。中转上没有密钥，看不到内容；不需要 iptables 和 GOST。
-3. **电脑**：Clash Verge Rev（Windows、macOS 通用）→「订阅」→「新建」→ 类型选 Local，选中转生成的 `clash-端口.yaml`；在「设置」里打开「虚拟网卡模式」。怎么走由你决定：「代理」页的「节点选择」里选线路和协议（每条线路有 Hysteria2 和 REALITY 两个节点，打游戏建议 Hysteria2，UDP 被限速时换 REALITY）；首页选「规则」（绕过局域网和中国大陆）或「全局」（全部走代理，国内也走）。
+1. **落地机**（root）：`curl … /line.sh | sudo sh -s -- landing`。下载并校验 sing-box，TCP 端口跑 VLESS + REALITY（借用 www.microsoft.com 的握手做伪装，可用 `--sni` 换），同号 UDP 端口跑 Hysteria2，开启 BBR，最后输出**线路码**。端口、协议和密码会询问，也可以用 `--port`、`--proto`、`--password` 给出；`--extra tuic,ss,vmess-ws,vless-ws-tls,trojan,socks`（或 `all`）加开其他协议，每个一个端口。
+2. **中转机**（root）：`curl … /line.sh | sudo sh -s -- relay 线路码`。开一个高位端口（端口、协议、地址都会询问，默认随机端口；国内云的 80/443 要备案），把落地每个协议的 TCP 和 UDP 转给落地，输出 Clash Verge Rev 配置文件和分享链接。转发方式会询问，也可以用 `--mode` 给出：`forward`（默认，自带的转发）、`iptables`（内核转发，像 natcfg）、`ws`、`wss`、`tls`、`quic`（GOST 式隧道，落地要开对应的协议）。中转上没有密钥，看不到内容。
+3. **电脑**：Clash Verge Rev（Windows、macOS 通用）→「订阅」→「新建」→ 类型选 Local，选中转生成的 `clash-端口.yaml`；在「设置」里打开「虚拟网卡模式」。怎么走由你决定：「代理」页的「节点选择」里选线路和协议（每条线路的每个协议是一个节点，打游戏建议 Hysteria2，UDP 被限速时换 REALITY）；首页选「规则」（绕过局域网和中国大陆）或「全局」（全部走代理，国内也走）。
 
 以后在服务器上用 `nettest-probe line links` 再看配置和链接，`line status` 看状态，`line uninstall` 卸载。想让探针实测经过这条线路的全程，在中转上再加一条指向落地探针回显端口的转发（见 docs/07 第 3.4 节）。
 
@@ -186,7 +186,7 @@ nettest version
 - SSH 部署用的密码或私钥只使用一次，不保存，也不写进日志。
 - 不收集遥测，不向第三方发送数据。唯一的外部查询是用 Team Cymru 的 DNS 服务查询路由追踪里 IP 的归属 ASN，可以在设置里关闭。
 - 分钟数据默认保存 60 天，路由追踪保存 30 天，可以在设置里修改。
-- 搭线路时（手动执行）会从 GitHub 下载固定版本的 sing-box 并校验 SHA-256（也可以 `--sing-box` 离线安装），并检查伪装网站是否支持 TLS 1.3。用 GitHub 发布的 `line.sh` 时，还会从本项目的 Releases 下载 `nettest-probe` 并核对 SHA-256。线路码、分享链接和客户端配置都含密码，只保存在落地机和中转机上，汇总端不保存。
+- 搭线路时（手动执行）会从 GitHub 下载固定版本的 sing-box 并校验 SHA-256（落地上，以及选了隧道方式的中转上；也可以 `--sing-box` 离线安装），并检查伪装网站是否支持 TLS 1.3。用 GitHub 发布的 `line.sh` 时，还会从本项目的 Releases 下载 `nettest-probe` 并核对 SHA-256。线路码、分享链接和客户端配置都含密码，只保存在落地机和中转机上，汇总端不保存。
 
 ## 从源码编译
 

@@ -50,7 +50,7 @@ func TestLineState(t *testing.T) {
 		t.Errorf("line directory mode %v", di.Mode())
 	}
 	got, err := loadLineState()
-	if err != nil || len(got.Relays) != 1 || got.Relays[0].Landing != ep {
+	if err != nil || len(got.Relays) != 1 || !got.Relays[0].Landing.Equal(ep) {
 		t.Fatalf("round trip: %+v %v", got, err)
 	}
 	if err := os.WriteFile(lineStatePath(), []byte("{"), 0o600); err != nil {
@@ -71,11 +71,11 @@ func TestRelayLine(t *testing.T) {
 	if e := r.endpoint(); e.Port != 30001 {
 		t.Errorf("public port: %+v", e)
 	}
-	if rule := r.rule(); rule.Port != 20443 || rule.Target != "198.51.100.7:443" || !rule.TCP || !rule.UDP {
+	if rule := r.forwardRules()[0]; rule.Port != 20443 || rule.Target != "198.51.100.7:443" || !rule.TCP || !rule.UDP {
 		t.Errorf("rule %+v", rule)
 	}
 	r.Landing = testEndpoint(t, true)
-	if rule := r.rule(); !rule.TCP || rule.UDP {
+	if rule := r.forwardRules()[0]; !rule.TCP || rule.UDP {
 		t.Errorf("TCP-only rule %+v", rule)
 	}
 	r.Landing.Host = "2001:db8::7"
@@ -90,7 +90,7 @@ func TestRelayTCPOnly(t *testing.T) {
 	if e := r.endpoint(); e.HasHY2() || e.CertSHA256 != "" || e.UUID != ep.UUID || e.Validate() != nil {
 		t.Fatalf("TCP-only endpoint: %+v", e)
 	}
-	if rule := r.rule(); !rule.TCP || rule.UDP {
+	if rule := r.forwardRules()[0]; !rule.TCP || rule.UDP {
 		t.Fatalf("TCP-only rule: %+v", rule)
 	}
 	st := lineState{Relays: []relayLine{r}}
@@ -101,7 +101,7 @@ func TestRelayTCPOnly(t *testing.T) {
 
 func TestWantedPorts(t *testing.T) {
 	st := lineState{
-		Landing: &line.Landing{Port: 443},
+		Landing: &line.Landing{Port: 443, Password: "landing-pass-1"},
 		Relays: []relayLine{
 			{Port: 20443, Landing: testEndpoint(t, false)},
 			{Port: 20444, Landing: testEndpoint(t, true)},

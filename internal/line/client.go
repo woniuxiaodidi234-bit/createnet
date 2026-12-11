@@ -51,6 +51,20 @@ func (e Endpoint) HY2Link() string {
 	return u.String()
 }
 
+// Links lists every share link of the endpoint: Hysteria2, REALITY, then
+// the extra protocols.
+func (e Endpoint) Links() []string {
+	var out []string
+	if l := e.HY2Link(); l != "" {
+		out = append(out, l)
+	}
+	out = append(out, e.VLESSLink())
+	for _, x := range e.Extras {
+		out = append(out, e.ExtraLink(x))
+	}
+	return out
+}
+
 // q quotes a YAML scalar. JSON strings are valid YAML double-quoted
 // scalars, which keeps names with spaces or CJK characters intact.
 func q(s string) string {
@@ -137,7 +151,7 @@ func ClashConfig(eps []Endpoint, now time.Time) string {
 	w("    - https://doh.pub/dns-query")
 	w("")
 	w("proxies:")
-	var nodes []string // in line order: Hysteria2, then REALITY
+	var nodes []string // in line order: Hysteria2, REALITY, then the extras
 	for _, e := range eps {
 		if e.HasHY2() {
 			nodes = append(nodes, e.hy2Name())
@@ -170,6 +184,10 @@ func ClashConfig(eps []Endpoint, now time.Time) string {
 		// Chrome offers X25519MLKEM768; without it the hello no longer
 		// looks like Chrome. sing-box 1.14 servers accept it.
 		w("      support-x25519mlkem768: true")
+		for _, x := range e.Extras {
+			nodes = append(nodes, e.ExtraName(x.Proto))
+			e.clashExtra(w, x)
+		}
 	}
 	w("")
 	w("proxy-groups:")

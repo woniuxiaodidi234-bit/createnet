@@ -101,11 +101,11 @@ func TestCode(t *testing.T) {
 		t.Fatalf("code %q is not one shell word", code)
 	}
 	got, err := ParseCode(code)
-	if err != nil || got != e {
+	if err != nil || !got.Equal(e) {
 		t.Fatalf("round trip: %+v, %v", got, err)
 	}
 	// Wrapped by a terminal.
-	if got, err := ParseCode("  " + code[:50] + "\n" + code[50:] + " \n"); err != nil || got != e {
+	if got, err := ParseCode("  " + code[:50] + "\n" + code[50:] + " \n"); err != nil || !got.Equal(e) {
 		t.Fatalf("wrapped code: %v", err)
 	}
 	// Same server names are not repeated in the code.
@@ -140,7 +140,7 @@ func TestCode(t *testing.T) {
 		}
 	}
 	// Fields added by a later version are ignored.
-	if _, err := ParseCode(tamper(func(m map[string]any) { m["x"] = "new" })); err != nil {
+	if _, err := ParseCode(tamper(func(m map[string]any) { m["zz"] = "new" })); err != nil {
 		t.Errorf("unknown field: %v", err)
 	}
 }

@@ -6,7 +6,7 @@
 
 用户的**起点**（本地网络）和**落地**（纯净家宽 IP）都是固定的，只有中间的**中转**可以挑选。本工具在起点和落地上运行探针，中转买下后也装上探针，长期测量候选中转，估算"起点 → 中转 → 落地"这段中间链路的延迟、丢包、抖动和高峰期稳定性。最后给出排名，推荐中转应放在哪里；中转买下后做实测验收，并长期监测。
 
-测量部分**只测线路、选线路**，不碰用户的业务流量。第二阶段加了**搭建线路**（docs/07）：落地装 sing-box（VLESS + REALITY 和 Hysteria2），中转用探针程序自带的 TCP+UDP 转发，电脑用 Clash Verge Rev；不自己做加速客户端，也不用 GOST。
+测量部分**只测线路、选线路**，不碰用户的业务流量。第二阶段加了**搭建线路**（docs/07）：落地装 sing-box（VLESS + REALITY 和 Hysteria2，可加开 TUIC、SS2022、VMess-WS、VLESS-WS-TLS、Trojan、Socks5），中转默认用探针程序自带的 TCP+UDP 转发（可选 iptables 内核转发，或用 sing-box 实现的 ws、wss、tls、quic 隧道），电脑用 Clash Verge Rev；不自己做加速客户端，也不用 GOST 程序本身。
 
 ## 文档索引
 
@@ -54,11 +54,11 @@ go run ./cmd/nettest tcping 1.1.1.1:443          # 命令行 TCP 连接延迟测
 ## 硬性规则
 
 1. **不用 CGO**（`CGO_ENABLED=0`），保证一份代码能交叉编译到所有平台。SQLite 用纯 Go 的 `modernc.org/sqlite`。
-2. **探针必须轻**：测量功能不依赖任何外部程序（只有搭线路的 `line landing` 会下载固定版本的 sing-box 作为落地服务端），常驻内存目标小于 30MB，能在 128MB 内存、OpenVZ/LXC 虚拟化、只开放少量端口的 NAT 机上运行。
+2. **探针必须轻**：测量功能不依赖任何外部程序（只有搭线路的 `line landing` 和隧道方式的 `line relay` 会下载固定版本的 sing-box；iptables 方式的中转调用系统的 iptables），常驻内存目标小于 30MB，能在 128MB 内存、OpenVZ/LXC 虚拟化、只开放少量端口的 NAT 机上运行。
 3. **时间一律存 UTC Unix 秒**。只有在展示和判断高峰时段时，才换算到方案的时区。
 4. **不得伪造测量数据**。测试里可以造数据，但只能放在 `_test.go` 里，或明确标注为开发用途的工具里，绝不能进入生产代码路径。
 5. **测量要克制**：遵守 docs/03 规定的默认间隔和最小间隔。不做端口扫描，同机房参考 IP 只测用户亲自填写的少量地址。
-6. **不收集遥测，不向第三方发送用户数据**。测量功能唯一的外部查询是 IP → ASN（Team Cymru DNS），可以在设置里关闭。搭线路时（用户手动执行）会从 GitHub Release 下载 sing-box（可以离线安装），用 GitHub 发布的 `line.sh` 时还会从本项目的 GitHub Release 下载 nettest-probe（核对 SHA-256），并连接伪装网站检查 TLS 1.3；这些都要在 docs/07 里写明。
+6. **不收集遥测，不向第三方发送用户数据**。测量功能唯一的外部查询是 IP → ASN（Team Cymru DNS），可以在设置里关闭。搭线路时（用户手动执行）会在落地和隧道方式的中转上从 GitHub Release 下载 sing-box（可以离线安装），用 GitHub 发布的 `line.sh` 时还会从本项目的 GitHub Release 下载 nettest-probe（核对 SHA-256），并连接伪装网站检查 TLS 1.3；这些都要在 docs/07 里写明。
 7. **界面文字用中文**，代码标识符用英文。注释中英文均可，同一个文件内保持一致。
 8. **改了接口、表结构或算法，必须同步更新** docs/ 里的对应章节。
 9. 新功能要配测试。提交前 `go vet ./...` 和 `go test ./...` 必须通过。

@@ -38,10 +38,10 @@ func TestPrompterAsk(t *testing.T) {
 
 // busy makes a port checker where the listed ports are taken; UDP-only
 // entries (negative) are taken for UDP only.
-func busy(ports ...int) func(int, bool) error {
-	return func(p int, tcpOnly bool) error {
+func busy(ports ...int) netCheck {
+	return func(p int, tcp, udp bool) error {
 		for _, b := range ports {
-			if b == p || (b == -p && !tcpOnly) {
+			if (b == p && (tcp || udp)) || (b == -p && udp) {
 				return fmt.Errorf("本机的 %d 端口已被占用", p)
 			}
 		}
@@ -114,7 +114,7 @@ func TestAskLanding(t *testing.T) {
 func TestFreeLandingPort(t *testing.T) {
 	chk := func(b ...int) func(int) error {
 		f := busy(b...)
-		return func(p int) error { return f(p, false) }
+		return func(p int) error { return f(p, true, true) }
 	}
 	if p := freeLandingPort(chk()); p != 443 {
 		t.Fatal(p)
@@ -214,5 +214,89 @@ func TestAddr(t *testing.T) {
 	p, _ = testPrompter("\n")
 	if _, err := askLanding(p, &l, landingAsk{addr: true}, busy()); err != nil || l.Addr != "home.ddns.example" {
 		t.Fatalf("Enter keeps: %q %v", l.Addr, err)
+	}
+}
+
+func TestAskLandingExtras(t *testing.T) {
+	// Pick TUIC and Trojan (bad answers asked again); TUIC's suggested port
+	// skips the taken 444; Trojan's port is typed and must not clash.
+	p, out := testPrompter("\n" + "9\n1 5\n" + "\n" + "\n" + "443\n8447\n")
+	l := line.Landing{Port: 443}
+	if _, err := askLanding(p, &l, landingAsk{proto: true, extras: true, port: true, extraPorts: true}, busy(444)); err != nil {
+		t.Fatal(err)
+	}
+	if len(l.Extras) != 2 || l.Extras[0] != (line.Extra{Proto: line.ProtoTUIC, Port: 445}) || l.Extras[1] != (line.Extra{Proto: line.ProtoTrojan, Port: 8447}) {
+		t.Fatalf("extras %+v", l.Extras)
+	}
+	for _, want := range []string{"请输入 1–6 之间的编号", "443 端口已经给 VLESS+REALITY 用了"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q: %q", want, out.String())
+		}
+	}
+
+	// TUIC (UDP) may share the number of a TCP-only listener; Enter keeps
+	// the extras and their ports; 0 drops them all.
+	p, _ = testPrompter("\n\n\n")
+	l = line.Landing{Port: 443, TCPOnly: true, Extras: []line.Extra{{Proto: line.ProtoTUIC, Port: 443}}}
+	if _, err := askLanding(p, &l, landingAsk{extras: true, port: true, extraPorts: true}, busy()); err != nil || len(l.Extras) != 1 || l.Extras[0].Port != 443 {
+		t.Fatalf("keep: %+v %v", l.Extras, err)
+	}
+	p, _ = testPrompter("0\n")
+	if _, err := askLanding(p, &l, landingAsk{extras: true}, busy()); err != nil || len(l.Extras) != 0 {
+		t.Fatalf("none: %+v %v", l.Extras, err)
+	}
+}
+
+func TestParseChoices(t *testing.T) {
+	if got, err := parseChoices(" 3，1 3、2 ", 6); err != nil || fmt.Sprint(got) != "[3 1 2]" {
+		t.Fatal(got, err)
+	}
+	if got, err := parseChoices("0", 6); err != nil || got != nil {
+		t.Fatal(got, err)
+	}
+	for _, bad := range []string{"7", "a", "0 1", "-1"} {
+		if _, err := parseChoices(bad, 6); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+func TestAskRelayModeAndExtras(t *testing.T) {
+	ep := testEndpoint(t, false)
+	ep.Extras = []line.Extra{{Proto: line.ProtoTUIC, Port: 8443}, {Proto: line.ProtoTrojan, Port: 8447}}
+	ep.XPass = "landing-pass-1"
+	if err := ep.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	what := relayAsk{mode: true, proto: true, port: true, extras: true, extraPorts: true}
+
+	// ws needs VMess+WS, which the landing lacks: asked again; tls is fine.
+	// Only Trojan is passed on, on the landing's port number (free here).
+	p, out := testPrompter("3\n5\n\n\n2\n\n")
+	r := relayLine{Port: 30000, Landing: ep, ExtraPorts: map[string]int{line.ProtoTUIC: 0, line.ProtoTrojan: 0}}
+	if err := askRelay(p, &r, what, busy()); err != nil {
+		t.Fatal(err)
+	}
+	if r.Mode != line.ModeTLS || r.TCPOnly || r.Port != 30000 || len(r.ExtraPorts) != 1 || r.ExtraPorts[line.ProtoTrojan] != 8447 {
+		t.Fatalf("%+v", r)
+	}
+	if !strings.Contains(out.String(), "现在不能用") || !strings.Contains(out.String(), "要求落地开着 VMess") {
+		t.Fatalf("output %q", out.String())
+	}
+
+	// TCP only: TUIC is not offered; the main port is refused for Trojan.
+	p, out = testPrompter("\n2\n\n1\n30000\n30001\n")
+	r = relayLine{Port: 30000, Name: "x", Addr: "198.51.100.9", Landing: ep, ExtraPorts: map[string]int{line.ProtoTUIC: 0, line.ProtoTrojan: 0}}
+	if err := askRelay(p, &r, what, busy()); err != nil {
+		t.Fatal(err)
+	}
+	if r.Mode != line.ModeForward || !r.TCPOnly || r.ExtraPorts[line.ProtoTrojan] != 30001 || len(r.ExtraPorts) != 1 {
+		t.Fatalf("tcp only: %+v", r)
+	}
+	if strings.Contains(out.String(), ") TUIC") || !strings.Contains(out.String(), "30000 端口已经给 VLESS+REALITY 用了") {
+		t.Fatalf("output %q", out.String())
+	}
+	if e := r.endpoint(); e.HasHY2() || len(e.Extras) != 1 || e.Extras[0].Port != 30001 || e.Validate() != nil {
+		t.Fatalf("endpoint %+v %v", e, e.Validate())
 	}
 }

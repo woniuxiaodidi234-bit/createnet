@@ -62,8 +62,8 @@
 
 ### 2.5 搭建线路（第二阶段）
 
-- **落地**：`line landing` 下载固定版本的 sing-box（校验 SHA-256），生成密钥和自签名证书，配置 VLESS + REALITY（TCP）和 Hysteria2（同号 UDP），安装为服务 `nettest-landing`，输出线路码。
-- **中转**：`line relay <线路码>` 在本机开一个端口，把 TCP 和 UDP 原样转给落地（`internal/forward`，用户态转发），输出 Clash Verge Rev 配置和分享链接。
+- **落地**：`line landing` 下载固定版本的 sing-box（校验 SHA-256），生成密钥和自签名证书，配置 VLESS + REALITY（TCP）和 Hysteria2（同号 UDP），可加开 TUIC、SS2022、VMess-WS、VLESS-WS-TLS、Trojan、Socks5（各一个端口），安装为服务 `nettest-landing`，输出线路码。
+- **中转**：`line relay <线路码>` 在本机给落地的每个协议开一个端口，默认把 TCP 和 UDP 原样转给落地（`internal/forward`，用户态转发）；也可以选 iptables 内核转发（服务 `nettest-relay-nat`，只用自己的链），或者用 sing-box 实现的 ws、wss、tls、quic 隧道（服务 `nettest-relay-tunnel`）。输出 Clash Verge Rev 配置和分享链接。
 - **汇总端**：提供启动脚本 `/line.sh`（没装探针程序的服务器先从汇总端下载，再执行 `line`）、`GET /ip`（让服务器知道自己的公网地址）和 `GET /api/line`（界面上的命令）。汇总端不保存线路的密钥。
 - **GitHub 发布**：每个发布里还有一个 `line.sh`，从同一个发布下载 `nettest-probe` 并核对 SHA-256，不需要汇总端（docs/07 第 3 节）。
 - 协议选择、转发方式、客户端和安全细节见 docs/07。
@@ -151,7 +151,7 @@ ICMP 不可用时，探针会在上报里注明原因，汇总端自动改用该
 | Preact + htm + uPlot（放在 `web/vendor/`） | 界面不需要 Node 构建步骤，`go build` 就能得到完整程序 |
 | `time/tzdata` | 把时区数据打包进程序，Windows 和精简系统上也能正确换算高峰时段 |
 | 落地服务端用 sing-box 1.14.8（单独下载的程序，不是 Go 依赖） | 一个进程同时提供 VLESS + REALITY 和 Hysteria2；有静态编译的 Linux 包（amd64、arm64 的 musl 版，armv7、386），不依赖 glibc。它不编进 nettest，只由 `line landing` 下载到落地机，版本和 SHA-256 固定在 `internal/line/singbox.go`。探针的测量功能仍然不依赖任何外部程序 |
-| 中转用自带的用户态转发（`internal/forward`，只用标准库） | 不依赖 iptables，NAT 机和 OpenVZ/LXC 上也能用；TCP 拆成两段，跨境那段由中转的 BBR 控制；落地可以用域名。理由见 docs/07 第 2 节 |
+| 中转默认用自带的用户态转发（`internal/forward`，只用标准库） | 不依赖 iptables，NAT 机和 OpenVZ/LXC 上也能用；TCP 拆成两段，跨境那段由中转的 BBR 控制；落地可以用域名。iptables 和隧道方式是给习惯老脚本的用户的选项。理由见 docs/07 第 2 节 |
 | 客户端推荐 Clash Verge Rev（mihomo 内核） | Windows、macOS 通用，开源；支持 Hysteria2、REALITY、虚拟网卡和按进程分流，可以代替 macOS 上没有的 Netch |
 
 第一阶段把计划中的 Flutter 原生客户端换成了内嵌 Web 界面，原因有三：五个平台都能直接用浏览器打开；iOS 不需要签名和开发者账号；在当前开发环境里可以完整验证。原生 App 放到第二阶段，届时可以复用这套 Web 界面，并通过 gomobile 内嵌 Go 探针，让手机也能直接充当起点测试（见 docs/06）。

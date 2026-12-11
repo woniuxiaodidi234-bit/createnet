@@ -11,3 +11,4 @@ func cmdLineRelay(string, ProbeBin, []string) error { return errLineLinux }
 func cmdLineLinks(string, []string) error           { return errLineLinux }
 func cmdLineStatus([]string) error                  { return errLineLinux }
 func cmdLineUninstall(ProbeBin, []string) error     { return errLineLinux }
+func cmdLineNATRun([]string) error                  { return errLineLinux }

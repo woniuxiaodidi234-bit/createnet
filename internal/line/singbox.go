@@ -181,7 +181,8 @@ func extractProgram(r io.Reader, name, dst string) error {
 }
 
 // SingBoxConfig is the landing's sing-box configuration: VLESS + Vision +
-// REALITY on TCP and, unless TCPOnly, Hysteria2 on UDP, both on Port.
+// REALITY on TCP and, unless TCPOnly, Hysteria2 on UDP, both on Port, and
+// the extra protocols on their ports.
 // listen is "::" (both IP versions) or "0.0.0.0" where IPv6 is off.
 func (l Landing) SingBoxConfig(listen, certPath, keyPath string) ([]byte, error) {
 	if err := l.Validate(); err != nil {
@@ -248,7 +249,7 @@ func (l Landing) SingBoxConfig(listen, certPath, keyPath string) ([]byte, error)
 		DNS struct {
 			Servers []dnsServer `json:"servers"`
 		} `json:"dns"`
-		Inbounds  []inbound  `json:"inbounds"`
+		Inbounds  []any      `json:"inbounds"`
 		Outbounds []outbound `json:"outbounds"`
 	}{}
 	cfg.Log.Level, cfg.Log.Timestamp = "warn", true // warn: no per-connection logs
@@ -276,6 +277,9 @@ func (l Landing) SingBoxConfig(listen, certPath, keyPath string) ([]byte, error)
 			// Unauthenticated HTTP/3 requests (probes) see the real site.
 			Masquerade: &masquerade{Type: "proxy", URL: "https://" + name + "/", RewriteHost: true},
 		})
+	}
+	for _, x := range l.Extras {
+		cfg.Inbounds = append(cfg.Inbounds, l.singBoxExtra(x, listen, certPath, keyPath))
 	}
 	// The landing exists for its IPv4 address: prefer it for domains.
 	cfg.Outbounds = []outbound{{Type: "direct", Tag: "direct",

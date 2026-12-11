@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/woniuxiaodidi234-bit/nettest/internal/line"
 )
 
 // ---- kernel tuning (docs/07 section 6) ----
@@ -195,17 +197,21 @@ func (r fwRule) close() error {
 // wantedPorts lists the ports the lines of this machine listen on.
 func (st *lineState) wantedPorts() []fwRule {
 	var want []fwRule
-	add := func(port int, udp bool) {
-		want = append(want, fwRule{Port: port, Proto: "tcp"})
-		if udp {
-			want = append(want, fwRule{Port: port, Proto: "udp"})
+	addAll := func(ls []line.Listener) {
+		for _, o := range ls {
+			if o.TCP {
+				want = append(want, fwRule{Port: o.Port, Proto: "tcp"})
+			}
+			if o.UDP {
+				want = append(want, fwRule{Port: o.Port, Proto: "udp"})
+			}
 		}
 	}
 	if l := st.Landing; l != nil {
-		add(l.Port, !l.TCPOnly)
+		addAll(l.Endpoint().Listeners())
 	}
 	for _, r := range st.Relays {
-		add(r.Port, r.rule().UDP)
+		addAll(r.listeners())
 	}
 	return want
 }
